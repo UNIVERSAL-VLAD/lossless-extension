@@ -32,7 +32,7 @@ export class PublicFallbackProvider implements QobuzProvider {
   }
 
   async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
-    try { return await Promise.race([this.getStreamWithFallback(id, quality), timeout(8000)]); }
+    try { return await withTimeout(this.getStreamWithFallback(id, quality), 8000); }
     catch { return null; }
   }
 
@@ -70,7 +70,7 @@ export class PublicFallbackProvider implements QobuzProvider {
     ];
     const results = await Promise.all(sources.filter(item => item.source !== skipSource).map(async item => {
       try {
-        const tracks = await Promise.race([item.search(), timeout(FAST_TIMEOUT_MS)]);
+        const tracks = await withTimeout(item.search(), FAST_TIMEOUT_MS);
         console.warn(JSON.stringify({ level: 'info', msg: 'FLAC source search', source: item.source, count: tracks.length }));
         return tracks;
       } catch (error) {
@@ -214,4 +214,4 @@ function same(a: QobuzTrack, b: QobuzTrack): boolean {
 }
 function obj(value: unknown): value is Obj { return typeof value === 'object' && value !== null; }
 function safeError(error: unknown): string { if (!(error instanceof Error)) return 'unknown'; const status = /HTTP (\d{3})/.exec(error.message)?.[1]; return status ? 'HTTP_' + status : error.name; }
-function timeout(ms: number): Promise<never> { return new Promise((_, reject) => setTimeout(() => reject(new Error('source timeout')), ms)); }
+function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('source timeout')), ms); promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); }); }); }
