@@ -6,7 +6,7 @@ Self-hosted FLAC-only audio addon for Echo Music. The root route searches multip
 1. Import this repository in **Cloudflare Dashboard → Workers & Pages**.
 2. Add `QOBUZ_ID_SECRET` under **Settings → Variables and Secrets** (generate with `openssl rand -hex 32`).
 3. Optionally add `JAMENDO_CLIENT_ID` to enable Jamendo's FLAC catalogue.
-4. Deploy with `npm run deploy:worker`.
+4. Optionally add `AUDIUS_APP_NAME` only if you want to identify the app in Audius requests (the default is `LosslessExtension`).\n5. Deploy with `npm run deploy:worker`.
 
 Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music → Settings → Sources → Add an Addon.
 
@@ -20,12 +20,12 @@ The normal addon URL (`/`) searches these sources concurrently. Results are incl
 | Instable | `https://instable.arcod.xyz` | Qobuz-compatible lossless catalogue and resolver |
 | Arcod | `https://arcod.xyz` | Included only when search metadata reports FLAC |
 | Qobuz mirror | `https://soundfean-musics.onrender.com/a` | Included only when search metadata reports FLAC |
-| Internet Archive | `https://archive.org` | Searches public audio items and selects actual FLAC files |
+| Audius | `https://discoveryprovider.audius.co/v1` | Uses the downloadable original upload only when metadata says the original is available and the filename ends in `.flac`; the bytes are verified before playback |\n| Internet Archive | `https://archive.org` | Searches public audio items and selects actual FLAC files |
 | Jamendo | `https://api.jamendo.com/v3.0` | Optional; requires the `JAMENDO_CLIENT_ID` Worker variable and requests FLAC |
 
 The root search and playback paths use short timeouts to stay inside Echo's approximately 10-second source fallback window. Slow sources are skipped rather than allowed to hold playback indefinitely.
 
-Audius, SoundCloud, JioSaavn, Deezer, Apple/iTunes, and Spotify are not included in this FLAC-only route because their available public playback endpoints do not provide a dependable direct FLAC stream. Netease and the Monochrome fallback have been removed from the root route. The existing isolated `/a`–`/f` routes remain unchanged.
+SoundCloud is not included in the default route: normal playback is transcoded, while original-file downloads require OAuth and uploader-enabled downloads. JioSaavn, Deezer, Apple/iTunes, and Spotify do not provide dependable public direct-FLAC streams. Netease and the Monochrome fallback have been removed from the root route. The existing isolated `/a`–`/f` routes remain unchanged.
 
 These are third-party services and may be offline, rate-limited, or change without notice. A search result does not guarantee playback availability.
 
