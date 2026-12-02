@@ -35,6 +35,7 @@ test('playback falls back to another source when the selected source fails', asy
     if (url.hostname === 'arcod.xyz' && url.pathname.includes('/api/player/stream/')) return new Response('offline', { status: 503 });
     if (url.hostname === 'meting.test' && url.searchParams.get('type') === 'search') return Response.json([{ name: 'Track', artist: ['Artist'], album: 'Album', url: 'https://meting.test/url?id=202' }]);
     if (url.hostname === 'meting.test' && url.searchParams.get('type') === 'url') return new Response(null, { status: 302, headers: { location: 'https://cdn.example/track.flac' } });
+    if (url.hostname === 'cdn.example') { const response = new Response(new Uint8Array([0x66, 0x4c]), { status: 206, headers: { 'content-type': 'audio/flac', 'content-range': 'bytes 0-1/1000' } }); Object.defineProperty(response, 'url', { value: 'https://cdn.example/track.flac' }); return response; }
     if (url.hostname === 'qobuz.test') return Response.json({ tracks: [] });
     return new Response('not found', { status: 404 });
   }) as typeof fetch;
