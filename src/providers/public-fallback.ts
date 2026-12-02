@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { AppError } from '../errors.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { QobuzDlProvider } from './qobuzdl.js';
 import { InstableProvider } from './instable.js';
@@ -21,45 +22,62 @@ export class PublicFallbackProvider implements QobuzProvider {
   }
 
   async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
-    const results = await this.searchSources(query, quality);
+    const attempts: Array<Record<string, unknown>> = [];
+    const results = await this.searchSources(query, quality, undefined, attempts);
     const rows: QobuzTrack[] = [];
     for (const row of results) {
       this.meta.set(row.upstreamId, row);
       rows.push({ ...row, upstreamId: JSON.stringify({ sourceId: row.upstreamId, title: row.title, artist: row.artist, duration: row.duration }) });
     }
-    if (!rows.length) throw new Error('No verified FLAC tracks found');
+    if (!rows.length) throw new AppError(404, 'No verified FLAC search results were found', true, 'FLAC_SEARCH_EMPTY', { stage: 'search', attempts });
     return rows;
   }
 
   async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
-    try { return await withTimeout(this.getStreamWithFallback(id, quality), 8000); }
-    catch { return null; }
+    const attempts: Array<Record<string, unknown>> = [];
+    try { return await withTimeout(this.getStreamWithFallback(id, quality, attempts), 8000); }
+    catch (error) {
+      if (error instanceof AppError) throw error;
+      const timedOut = error instanceof Error && /timeout/i.test(error.message);
+      throw new AppError(timedOut ? 504 : 502,
+        timedOut ? 'FLAC stream resolution exceeded the 8-second limit' : 'FLAC stream resolution failed',
+        true, timedOut ? 'FLAC_STREAM_TIMEOUT' : 'FLAC_STREAM_INTERNAL_ERROR',
+        { stage: 'stream_resolution', attempts, cause: safeError(error) });
+    }
   }
 
-  private async getStreamWithFallback(id: string, quality: Quality): Promise<QobuzStream | null> {
+  private async getStreamWithFallback(id: string, quality: Quality, attempts: Array<Record<string, unknown>>): Promise<QobuzStream | null> {
     let sourceId = id, meta = this.meta.get(id);
     try {
       const saved = JSON.parse(id) as { sourceId?: string; title?: string; artist?: string; duration?: number };
       if (typeof saved.sourceId === 'string') { sourceId = saved.sourceId; meta = { upstreamId: saved.sourceId, title: saved.title ?? '', artist: saved.artist, duration: saved.duration }; }
     } catch {}
     const split = sourceId.indexOf(':');
-    if (split < 1) return null;
+    if (split < 1) throw new AppError(400, 'The selected track ID is malformed', true, 'TRACK_ID_MALFORMED', { stage: 'stream_id' });
     const source = sourceId.slice(0, split) as Source, raw = sourceId.slice(split + 1);
-    try { const own = await this.resolve(source, raw, quality); if (own) return own; }
-    catch (error) { console.warn(JSON.stringify({ level: 'warn', msg: 'FLAC source resolution failed', source, error: safeError(error) })); }
-    if (!meta) return null;
-    const alternatives = await this.searchSources([meta.artist, meta.title].filter(Boolean).join(' '), quality, source);
-    for (const match of alternatives.filter(row => same(row, meta!))) {
+    try {
+      const own = await this.resolve(source, raw, quality);
+      attempts.push({ source, stage: 'direct_stream', result: own ? 'success' : 'rejected', code: own ? 'FLAC_STREAM_VERIFIED' : 'FLAC_STREAM_NOT_VERIFIED' });
+      if (own) return own;
+    } catch (error) { attempts.push({ source, stage: 'direct_stream', result: 'error', code: safeError(error) }); }
+    if (!meta) throw new AppError(404, 'Track metadata was not available for cross-source fallback', true, 'TRACK_METADATA_MISSING', { stage: 'stream_fallback', attempts });
+    const alternatives = await this.searchSources([meta.artist, meta.title].filter(Boolean).join(' '), quality, source, attempts);
+    const matches = alternatives.filter(row => same(row, meta!));
+    if (!matches.length) attempts.push({ stage: 'match', result: 'empty', code: 'NO_EXACT_CROSS_SOURCE_MATCH' });
+    for (const match of matches) {
       const index = match.upstreamId.indexOf(':');
-      if (index < 1) continue;
+      if (index < 1) { attempts.push({ stage: 'alternative_id', result: 'error', code: 'ALTERNATIVE_ID_MALFORMED' }); continue; }
       const candidateSource = match.upstreamId.slice(0, index) as Source;
-      try { const stream = await this.resolve(candidateSource, match.upstreamId.slice(index + 1), quality); if (stream) return stream; }
-      catch (error) { console.warn(JSON.stringify({ level: 'warn', msg: 'FLAC alternative failed', source: candidateSource, error: safeError(error) })); }
+      try {
+        const stream = await this.resolve(candidateSource, match.upstreamId.slice(index + 1), quality);
+        attempts.push({ source: candidateSource, stage: 'alternative_stream', result: stream ? 'success' : 'rejected', code: stream ? 'FLAC_STREAM_VERIFIED' : 'FLAC_STREAM_NOT_VERIFIED' });
+        if (stream) return stream;
+      } catch (error) { attempts.push({ source: candidateSource, stage: 'alternative_stream', result: 'error', code: safeError(error) }); }
     }
-    return null;
+    throw new AppError(404, 'No source returned a verified FLAC stream for this track', true, 'FLAC_STREAM_UNAVAILABLE', { stage: 'stream_resolution', attempts });
   }
 
-  private async searchSources(query: string, quality: Quality, skipSource?: Source): Promise<QobuzTrack[]> {
+  private async searchSources(query: string, quality: Quality, skipSource?: Source, diagnostics: Array<Record<string, unknown>> = []): Promise<QobuzTrack[]> {
     const sources: Array<{ source: Source; search: () => Promise<QobuzTrack[]> }> = [
       { source: 'qobuzdl', search: () => this.qobuzDl.search(query, 'LOSSLESS', 'auto') },
       { source: 'instable', search: () => this.instable.search(query, 'LOSSLESS', 'auto') },
@@ -71,9 +89,11 @@ export class PublicFallbackProvider implements QobuzProvider {
     const results = await Promise.all(sources.filter(item => item.source !== skipSource).map(async item => {
       try {
         const tracks = await withTimeout(item.search(), FAST_TIMEOUT_MS);
+        diagnostics.push({ source: item.source, stage: 'search', result: tracks.length ? 'success' : 'empty', count: tracks.length, code: tracks.length ? 'SEARCH_OK' : 'NO_RESULTS' });
         console.warn(JSON.stringify({ level: 'info', msg: 'FLAC source search', source: item.source, count: tracks.length }));
         return tracks;
       } catch (error) {
+        diagnostics.push({ source: item.source, stage: 'search', result: 'error', code: safeError(error) });
         console.warn(JSON.stringify({ level: 'warn', msg: 'FLAC source search failed', source: item.source, error: safeError(error) }));
         return [];
       }
@@ -213,5 +233,12 @@ function same(a: QobuzTrack, b: QobuzTrack): boolean {
   return !!at && at === bt && !!aa && !!ba && (aa.includes(ba) || ba.includes(aa)) && (!a.duration || !b.duration || Math.abs(a.duration - b.duration) <= 8);
 }
 function obj(value: unknown): value is Obj { return typeof value === 'object' && value !== null; }
-function safeError(error: unknown): string { if (!(error instanceof Error)) return 'unknown'; const status = /HTTP (\d{3})/.exec(error.message)?.[1]; return status ? 'HTTP_' + status : error.name; }
+function safeError(error: unknown): string {
+  if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
+  const status = /HTTP[_ ](\d{3})/.exec(error.message)?.[1];
+  if (status) return 'UPSTREAM_HTTP_' + status;
+  if (/timeout|timed out|abort/i.test(error.message) || error.name === 'AbortError') return 'UPSTREAM_TIMEOUT';
+  if (/FLAC_/i.test(error.message)) return error.message.slice(0, 64);
+  return error.name || 'UNKNOWN_ERROR';
+}
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('source timeout')), ms); promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); }); }); }
