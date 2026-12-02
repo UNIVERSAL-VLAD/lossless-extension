@@ -5,7 +5,7 @@ import { QobuzDlProvider } from './qobuzdl.js';
 import { InstableProvider } from './instable.js';
 
 type Obj = Record<string, unknown>;
-type Source = 'qobuzdl' | 'instable' | 'arcod' | 'qobuzmirror' | 'archive' | 'jamendo';
+type Source = 'qobuzdl' | 'instable' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo';
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
 const FAST_TIMEOUT_MS = 4500;
 
@@ -83,6 +83,7 @@ export class PublicFallbackProvider implements QobuzProvider {
       { source: 'instable', search: () => this.instable.search(query, 'LOSSLESS', 'auto') },
       { source: 'arcod', search: () => this.arcodSearch(query) },
       { source: 'qobuzmirror', search: () => this.qobuzSearch(query) },
+      { source: 'audius', search: () => this.audiusSearch(query) },
       { source: 'archive', search: () => this.archiveSearch(query) },
       { source: 'jamendo', search: () => this.jamendoSearch(query) },
     ];
@@ -118,6 +119,28 @@ export class PublicFallbackProvider implements QobuzProvider {
     const body = await this.json(searchUrl, { q: query, quality: 'LOSSLESS' });
     const items = obj(body) && Array.isArray(body.tracks) ? body.tracks : [];
     return items.filter(obj).map(row => make('qobuzmirror', row.id, row.title, row.artist, row.album, row.duration, row.artworkURL, typeof row.format === 'string' && row.format.toLowerCase() === 'flac' ? 'flac' : undefined)).filter((track): track is QobuzTrack => !!track);
+  }
+
+  private async audiusSearch(query: string): Promise<QobuzTrack[]> {
+    const url = new URL('https://discoveryprovider.audius.co/v1/tracks/search');
+    url.searchParams.set('query', query);
+    url.searchParams.set('app_name', 'LosslessExtension');
+    const body = await this.jsonUrl(url.toString());
+    const items = obj(body) && Array.isArray(body.data) ? body.data : [];
+    return items.filter(obj).filter(row =>
+      row.is_original_available === true &&
+      row.is_downloadable === true &&
+      typeof row.orig_filename === 'string' &&
+      /\\.flac$/i.test(row.orig_filename)
+    ).map(row => {
+      const user = obj(row.user) ? row.user : {};
+      const artwork = obj(row.artwork) ? row.artwork : {};
+      const image = typeof artwork['480x480'] === 'string' ? artwork['480x480'] :
+        typeof artwork['150x150'] === 'string' ? artwork['150x150'] : undefined;
+      return make('audius', row.id, row.title,
+        typeof user.name === 'string' ? user.name : typeof user.handle === 'string' ? user.handle : undefined,
+        undefined, row.duration, image, 'flac');
+    }).filter((track): track is QobuzTrack => !!track);
   }
 
   private async archiveSearch(query: string): Promise<QobuzTrack[]> {
@@ -160,6 +183,19 @@ export class PublicFallbackProvider implements QobuzProvider {
     if (source === 'instable') {
       const stream = await this.instable.getStream(id, 'LOSSLESS', 'auto');
       return stream ? this.verifiedFlac(stream.url) : null;
+    }
+    if (source === 'audius') {
+      const url = new URL(`https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/download`);
+      url.searchParams.set('app_name', 'LosslessExtension');
+      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
+      const location = response.headers.get('location');
+      if (location && [301, 302, 303, 307, 308].includes(response.status)) {
+        return this.verifiedFlac(new URL(location, url).toString());
+      }
+      if (!response.ok) throw new Error(`AUDIUS_HTTP_${response.status}`);
+      if (response.url !== url.toString()) return this.verifiedFlac(response.url);
+      await response.body?.cancel();
+      return null;
     }
     if (source === 'archive') {
       const split = id.indexOf('~');
@@ -260,7 +296,7 @@ function safeError(error: unknown): string {
   if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
   const message = error.message || '';
   // Keep provider-specific, deliberately sanitized diagnostic codes.
-  if (/^(?:FLAC_|JAMENDO_|QOBUZDL_|INSTABLE_)[A-Z0-9_]+$/.test(message)) return message;
+  if (/^(?:FLAC_|JAMENDO_|QOBUZDL_|INSTABLE_|AUDIUS_)[A-Z0-9_]+$/.test(message)) return message;
   const status = /HTTP[_ ](\d{3})/.exec(message)?.[1] ??
     (typeof (error as Error & { status?: unknown }).status === 'number'
       ? String((error as Error & { status: number }).status) : undefined);
