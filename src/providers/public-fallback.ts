@@ -157,7 +157,8 @@ export class PublicFallbackProvider implements QobuzProvider {
       if (!response.ok && response.status !== 302 && response.status !== 301) return null;
       return location ? this.verifiedFlac(location) : null;
     }
-    const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a/').toString();
+    const mirrorBase = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
+    const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
     const body = await this.json(path, { quality: 'LOSSLESS' });
     if (!obj(body) || typeof body.url !== 'string' || body.encrypted === true || (typeof body.format === 'string' && body.format.toLowerCase() !== 'flac')) return null;
     return this.verifiedFlac(body.url);
