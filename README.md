@@ -1,31 +1,37 @@
 # Lossless Extension
 
-Self-hosted lossless audio addon for Echo Music. The root route uses the new multi-source fallback provider. The six original provider adapters are preserved and available only through their isolated letter routes.
+Self-hosted FLAC-only audio addon for Echo Music. The root route searches multiple lossless sources and validates the actual FLAC file signature before returning a stream. The original provider adapters remain available through their isolated letter routes.
 
 ## Cloudflare Workers deployment
 1. Import this repository in **Cloudflare Dashboard → Workers & Pages**.
 2. Add `QOBUZ_ID_SECRET` under **Settings → Variables and Secrets** (generate with `openssl rand -hex 32`).
-3. Deploy with `npm run deploy:worker`.
+3. Optionally add `JAMENDO_CLIENT_ID` to enable Jamendo's FLAC catalogue.
+4. Deploy with `npm run deploy:worker`.
 
 Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music → Settings → Sources → Add an Addon.
 
-## Root fallback sources
+## Root FLAC fallback sources
 
-The normal addon URL (`/`) searches all configured sources and returns source-qualified track IDs. Playback first tries the source that returned the track; if it fails, it searches the other sources and attempts a title/artist/duration match.
+The normal addon URL (`/`) searches these sources concurrently. Results are included only when the catalogue advertises lossless quality; before playback, the Worker checks that the actual stream begins with the FLAC `fLaC` signature. MP3, AAC, Opus, and other non-FLAC streams are rejected.
 
-| Source | Default endpoint | Role |
+| Source | Default endpoint | Notes |
 |---|---|---|
-| Arcod | `https://arcod.xyz` | Qobuz catalogue and stream resolver |
-| Netease / Meting | `https://api.qijieya.cn/meting/` | Netease search and direct audio URL |
-| Qobuz mirror | `https://soundfean-musics.onrender.com/a` | Qobuz-compatible search and stream resolver |
+| Qobuz-DL | `https://qobuz-dll.foreyou.workers.dev` | Lossless Qobuz catalogue and resolver |
+| Instable | `https://instable.arcod.xyz` | Qobuz-compatible lossless catalogue and resolver |
+| Arcod | `https://arcod.xyz` | Included only when search metadata reports FLAC |
+| Qobuz mirror | `https://soundfean-musics.onrender.com/a` | Included only when search metadata reports FLAC |
+| Internet Archive | `https://archive.org` | Searches public audio items and selects actual FLAC files |
+| Jamendo | `https://api.jamendo.com/v3.0` | Optional; requires the `JAMENDO_CLIENT_ID` Worker variable and requests FLAC |
 
-Optional variables: `QOBUZ_MIRROR_BASE_URL` changes the Qobuz-compatible endpoint; `NETEASE_METING_BASE_URL` changes the Meting-compatible endpoint. `REQUEST_TIMEOUT_MS` defaults to 6000 ms.
+The root search and playback paths use short timeouts to stay inside Echo's approximately 10-second source fallback window. Slow sources are skipped rather than allowed to hold playback indefinitely.
 
-These are community-operated services and may be offline, rate-limited, or change without notice. Search availability does not guarantee playback. The addon accepts HTTPS stream URLs only and rejects responses explicitly marked encrypted; it does not decrypt DRM-protected audio. Quality metadata is not independently verified by the provider adapter.
+Audius, SoundCloud, JioSaavn, Deezer, Apple/iTunes, and Spotify are not included in this FLAC-only route because their available public playback endpoints do not provide a dependable direct FLAC stream. Netease and the Monochrome fallback have been removed from the root route. The existing isolated `/a`–`/f` routes remain unchanged.
+
+These are third-party services and may be offline, rate-limited, or change without notice. A search result does not guarantee playback availability.
 
 ## Original providers (isolated routes)
 
-The original code and adapters are retained but are no longer part of the root fallback. Test or add them separately using the letter suffix:
+The original adapters are preserved and remain accessible only through their letter routes:
 
 | Prefix | Provider | Upstream |
 |---|---|---|
