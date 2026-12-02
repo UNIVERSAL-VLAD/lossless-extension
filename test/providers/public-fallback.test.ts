@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { PublicFallbackProvider } from '../src/providers/public-fallback.js';
-import type { Config } from '../src/config.js';
+import { PublicFallbackProvider } from '../../src/providers/public-fallback.js';
+import type { Config } from '../../src/config.js';
 
 const config = {
   requestTimeoutMs: 1000,
@@ -22,14 +22,14 @@ test('search aggregates Arcod, Netease and Qobuz mirror results', async () => {
     const provider = new PublicFallbackProvider(config);
     const rows = await provider.search('Track Artist', 'LOSSLESS', 'auto');
     assert.equal(rows.length, 3);
-    assert.deepEqual(rows.map(row => row.upstreamId.split(':')[0]).sort(), ['arcod', 'netease', 'qobuzmirror']);
+    assert.deepEqual(rows.map(row => JSON.parse(row.upstreamId).sourceId.split(':')[0]).sort(), ['arcod', 'netease', 'qobuzmirror']);
     assert.ok(rows.every(row => row.title === 'Track'));
   } finally { globalThis.fetch = originalFetch; }
 });
 
 test('playback falls back to another source when the selected source fails', async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     if (url.hostname === 'arcod.xyz' && url.pathname === '/api/search') return Response.json({ success: true, data: { tracks: { items: [{ id: 101, title: 'Track', performer: { name: 'Artist' }, album: { title: 'Album' }, duration: 180 }] } } });
     if (url.hostname === 'arcod.xyz' && url.pathname.includes('/api/player/stream/')) return new Response('offline', { status: 503 });
