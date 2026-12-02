@@ -12,15 +12,17 @@ export class PublicFallbackProvider implements QobuzProvider {
   async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     const results = await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
     const rows: QobuzTrack[]=[];
-    for (const result of results) if(result.status==='fulfilled') for(const row of result.value){this.meta.set(row.upstreamId,row);rows.push(row);}
+    for (const result of results) if(result.status==='fulfilled') for(const row of result.value){this.meta.set(row.upstreamId,row);rows.push({...row,upstreamId:JSON.stringify({sourceId:row.upstreamId,title:row.title,artist:row.artist,duration:row.duration})});}
     if(!rows.length) throw new Error('All public fallback providers failed or returned no results');
     return rows;
   }
   async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream|null> {
-    const i=id.indexOf(':'); if(i<1)return null;
-    const source=id.slice(0,i) as Source, raw=id.slice(i+1);
+    let sourceId=id, meta=this.meta.get(id);
+    try { const saved=JSON.parse(id) as {sourceId?:string;title?:string;artist?:string;duration?:number}; if(typeof saved.sourceId==='string'){sourceId=saved.sourceId;meta={upstreamId:saved.sourceId,title:saved.title??'',artist:saved.artist,duration:saved.duration};} } catch {}
+    const i=sourceId.indexOf(':'); if(i<1)return null;
+    const source=sourceId.slice(0,i) as Source, raw=sourceId.slice(i+1);
     const own=await this.resolve(source,raw,quality); if(own)return own;
-    const meta=this.meta.get(id); if(!meta)return null;
+    if(!meta)return null;
     const query=[meta.artist,meta.title].filter(Boolean).join(' ');
     const results=await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
     for(const result of results) if(result.status==='fulfilled'){
