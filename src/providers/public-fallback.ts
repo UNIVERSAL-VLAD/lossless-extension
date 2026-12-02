@@ -50,7 +50,7 @@ export class PublicFallbackProvider implements QobuzProvider {
     if(source==='netease'){
       const u=new URL(this.bases.netease);u.searchParams.set('server','netease');u.searchParams.set('type','url');u.searchParams.set('id',id);u.searchParams.set('br','999000');
       const r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(this.config.requestTimeoutMs)}),url=r.headers.get('location');
-      return url&&/^https:\/\//i.test(url)?{url,format:'flac',manifest:'none',encrypted:false}:null;
+      return url&&/^https:\/\//i.test(url)?{url,manifest:'none',encrypted:false}:null;
     }
     const path=source==='arcod'?'/api/player/stream/'+encodeURIComponent(id):'/stream/'+encodeURIComponent(id);
     const b=await this.json(source,path,{quality:source==='arcod'?(quality==='LOSSLESS'?'27':quality==='HIGH'?'7':'5'):quality});
