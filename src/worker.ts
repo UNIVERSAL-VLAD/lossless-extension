@@ -80,7 +80,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const quality = parseQuality(params.get("quality") ?? undefined);
       const atmos = params.get("atmos") ?? "auto";
       const id = decodeURIComponent(rawId ?? "");
-      if (!/^qobuz_[A-Za-z0-9_-]{10,120}$/.test(id)) throw notFound("track not found");
+      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw notFound("track not found");
       const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
       if (!upstreamId) throw notFound("track not available");
       const stream = await provider.getStream(upstreamId, quality, atmos);
