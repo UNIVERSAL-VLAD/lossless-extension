@@ -131,7 +131,7 @@ export class PublicFallbackProvider implements QobuzProvider {
       row.is_original_available === true &&
       row.is_downloadable === true &&
       typeof row.orig_filename === 'string' &&
-      /\\.flac$/i.test(row.orig_filename)
+      /\.flac$/i.test(row.orig_filename)
     ).map(row => {
       const user = obj(row.user) ? row.user : {};
       const artwork = obj(row.artwork) ? row.artwork : {};
