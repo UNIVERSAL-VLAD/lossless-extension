@@ -42,7 +42,7 @@ export class PublicFallbackProvider implements QobuzProvider {
 
     // Do not retry the provider that just failed: the old flow searched it again
     // and could return the same rate-limited stream URL a second time.
-    const queries = [...new Set([[meta.artist, meta.title].filter(Boolean).join(' '), meta.title].filter(Boolean))];
+    const queries = [...new Set([[meta.artist, meta.title].filter(Boolean).join(' '), meta.title].filter((query): query is string => !!query))];
     for (const query of queries) {
       const alternatives = await this.searchSources(query, quality, source);
       const matches = alternatives.filter(row => same(row, meta!));
