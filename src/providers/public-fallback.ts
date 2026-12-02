@@ -98,7 +98,7 @@ export class PublicFallbackProvider implements QobuzProvider {
         return [];
       }
     }));
-    return results.flat().filter(track => track.format?.toLowerCase() === 'flac' || track.audioQuality?.toUpperCase() === 'LOSSLESS');
+    return results.flat().filter(track => track.format?.toLowerCase() === 'flac');
   }
 
   private async arcodSearch(query: string): Promise<QobuzTrack[]> {
@@ -174,8 +174,9 @@ export class PublicFallbackProvider implements QobuzProvider {
       url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('id', id); url.searchParams.set('audioformat', 'flac'); url.searchParams.set('action', 'stream');
       const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
       const location = response.headers.get('location');
-      if (!response.ok && response.status !== 302 && response.status !== 301) return null;
-      return location ? this.verifiedFlac(location) : null;
+      if (!response.ok && response.status !== 302 && response.status !== 301) throw new Error(`JAMENDO_HTTP_${response.status}`);
+      if (!location) throw new Error('JAMENDO_NO_STREAM_REDIRECT');
+      return this.verifiedFlac(location);
     }
     const mirrorBase = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
     const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
@@ -192,9 +193,9 @@ export class PublicFallbackProvider implements QobuzProvider {
   private async probeFlacUrl(url: string): Promise<string | null> {
     try {
       const response = await fetch(url, { headers: { Range: 'bytes=0-3' }, redirect: 'follow', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
-      if (!response.ok) { await response.body?.cancel(); return null; }
+      if (!response.ok) { await response.body?.cancel(); throw new Error(`FLAC_PROBE_HTTP_${response.status}`); }
       const reader = response.body?.getReader();
-      if (!reader) return null;
+      if (!reader) throw new Error('FLAC_PROBE_NO_BODY');
       const chunks: number[] = [];
       while (chunks.length < 4) {
         const part = await reader.read();
@@ -202,9 +203,15 @@ export class PublicFallbackProvider implements QobuzProvider {
         for (const byte of part.value) { chunks.push(byte); if (chunks.length === 4) break; }
       }
       await reader.cancel().catch(() => undefined);
-      if (chunks.length < 4 || !FLAC_SIGNATURE.every((byte, index) => chunks[index] === byte)) return null;
-      return /^https:\/\//i.test(response.url) ? response.url : null;
-    } catch { return null; }
+      if (chunks.length < 4) throw new Error('FLAC_PROBE_SHORT_READ');
+      if (!FLAC_SIGNATURE.every((byte, index) => chunks[index] === byte)) throw new Error('FLAC_PROBE_NOT_FLAC');
+      if (!/^https:\/\//i.test(response.url)) throw new Error('FLAC_PROBE_INVALID_FINAL_URL');
+      return response.url;
+    } catch (error) {
+      if (error instanceof Error && /^FLAC_PROBE_|^JAMENDO_/.test(error.message)) throw error;
+      if (error instanceof Error && /timeout|abort/i.test(error.message)) throw new Error('FLAC_PROBE_TIMEOUT');
+      throw new Error('FLAC_PROBE_NETWORK_ERROR');
+    }
   }
 
   private async json(url: string, params: Record<string, string>): Promise<unknown> {
@@ -236,9 +243,9 @@ function obj(value: unknown): value is Obj { return typeof value === 'object' &&
 function safeError(error: unknown): string {
   if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
   const status = /HTTP[_ ](\d{3})/.exec(error.message)?.[1];
+  if (/^(FLAC_|JAMENDO_)/.test(error.message)) return error.message.slice(0, 64);
   if (status) return 'UPSTREAM_HTTP_' + status;
   if (/timeout|timed out|abort/i.test(error.message) || error.name === 'AbortError') return 'UPSTREAM_TIMEOUT';
-  if (/FLAC_/i.test(error.message)) return error.message.slice(0, 64);
   return error.name || 'UNKNOWN_ERROR';
 }
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('source timeout')), ms); promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); }); }); }
