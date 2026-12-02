@@ -21,15 +21,14 @@ export class PublicFallbackProvider implements QobuzProvider {
     try { const saved=JSON.parse(id) as {sourceId?:string;title?:string;artist?:string;duration?:number}; if(typeof saved.sourceId==='string'){sourceId=saved.sourceId;meta={upstreamId:saved.sourceId,title:saved.title??'',artist:saved.artist,duration:saved.duration};} } catch {}
     const i=sourceId.indexOf(':'); if(i<1)return null;
     const source=sourceId.slice(0,i) as Source, raw=sourceId.slice(i+1);
-    const own=await this.resolve(source,raw,quality); if(own)return own;
+    try { const own=await this.resolve(source,raw,quality); if(own)return own; } catch {}
     if(!meta)return null;
     const query=[meta.artist,meta.title].filter(Boolean).join(' ');
     const results=await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
     for(const result of results) if(result.status==='fulfilled'){
       const match=result.value.find(row=>same(row,meta)); if(!match)continue;
       const split=match.upstreamId.indexOf(':'); if(split<1)continue;
-      const stream=await this.resolve(match.upstreamId.slice(0,split) as Source,match.upstreamId.slice(split+1),quality);
-      if(stream)return stream;
+      try { const stream=await this.resolve(match.upstreamId.slice(0,split) as Source,match.upstreamId.slice(split+1),quality); if(stream)return stream; } catch {}
     }
     return null;
   }
@@ -72,7 +71,7 @@ function make(s:Source,id:unknown,title:unknown,artist:unknown,album:unknown,dur
   if((typeof id!=='string'&&typeof id!=='number')||typeof title!=='string'||!title.trim())return null;
   const raw=String(id);if(!/^[A-Za-z0-9_-]+$/.test(raw))return null;
   const d=Number(duration),image=typeof art==='string'&&/^https:\/\//i.test(art)?art:undefined;
-  return {upstreamId:s+':'+raw,title:title.trim(),artist:typeof artist==='string'?artist:undefined,album:typeof album==='string'?album:undefined,duration:Number.isFinite(d)&&d>0?d:undefined,artworkURL:image,format:'flac',audioQuality:'LOSSLESS'};
+  return {upstreamId:s+':'+raw,title:title.trim(),artist:typeof artist==='string'?artist:undefined,album:typeof album==='string'?album:undefined,duration:Number.isFinite(d)&&d>0?d:undefined,artworkURL:image};
 }
 function same(a:QobuzTrack,b:QobuzTrack):boolean{
   const n=(v:string|undefined)=>String(v??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
