@@ -184,7 +184,7 @@ export class PublicFallbackProvider implements QobuzProvider {
     // Try lossless tiers from highest to CD quality and verify every URL.
     const qualityIds = source === 'arcod'
       ? quality === 'LOSSLESS' ? ['27', '7', '6'] : quality === 'HIGH' ? ['7', '6'] : ['5']
-      : ['27'];
+      : [quality];
     let lastError: unknown;
     for (const qualityId of qualityIds) {
       try {
@@ -261,7 +261,7 @@ function safeError(error: unknown): string {
   const message = error.message || '';
   // Keep provider-specific, deliberately sanitized diagnostic codes.
   if (/^(?:FLAC_|JAMENDO_|QOBUZDL_|INSTABLE_)[A-Z0-9_]+$/.test(message)) return message;
-  const status = /HTTP[_ ](\\d{3})/.exec(message)?.[1] ??
+  const status = /HTTP[_ ](\d{3})/.exec(message)?.[1] ??
     (typeof (error as Error & { status?: unknown }).status === 'number'
       ? String((error as Error & { status: number }).status) : undefined);
   if (status) return 'UPSTREAM_HTTP_' + status;
