@@ -60,7 +60,7 @@ export class PublicFallbackProvider implements QobuzProvider {
       attempts.push({ source, stage: 'direct_stream', result: own ? 'success' : 'rejected', code: own ? 'FLAC_STREAM_VERIFIED' : 'FLAC_STREAM_NOT_VERIFIED' });
       if (own) return own;
     } catch (error) { attempts.push({ source, stage: 'direct_stream', result: 'error', code: safeError(error) }); }
-    if (!meta) throw new AppError(404, 'Track metadata was not available for cross-source fallback', true, 'TRACK_METADATA_MISSING', { stage: 'stream_fallback', attempts });
+    if (!meta) throw new AppError(502, 'Track metadata was missing, so cross-source fallback could not run', true, 'TRACK_METADATA_MISSING', { stage: 'stream_fallback', attempts });
     const alternatives = await this.searchSources([meta.artist, meta.title].filter(Boolean).join(' '), quality, source, attempts);
     const matches = alternatives.filter(row => same(row, meta!));
     if (!matches.length) attempts.push({ stage: 'match', result: 'empty', code: 'NO_EXACT_CROSS_SOURCE_MATCH' });
@@ -74,7 +74,7 @@ export class PublicFallbackProvider implements QobuzProvider {
         if (stream) return stream;
       } catch (error) { attempts.push({ source: candidateSource, stage: 'alternative_stream', result: 'error', code: safeError(error) }); }
     }
-    throw new AppError(404, 'No source returned a verified FLAC stream for this track', true, 'FLAC_STREAM_UNAVAILABLE', { stage: 'stream_resolution', attempts });
+    throw new AppError(502, 'All FLAC sources failed to provide a verified stream', true, 'FLAC_STREAM_UNAVAILABLE', { stage: 'stream_resolution', attempts });
   }
 
   private async searchSources(query: string, quality: Quality, skipSource?: Source, diagnostics: Array<Record<string, unknown>> = []): Promise<QobuzTrack[]> {
