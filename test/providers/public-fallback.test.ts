@@ -115,3 +115,24 @@ test('Arcod retries numeric Qobuz quality IDs and accepts only verified FLAC', a
     assert.equal(stream?.format, 'flac');
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('Audius uses only downloadable original FLAC uploads and verifies the downloaded bytes', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'discoveryprovider.audius.co' && url.pathname === '/v1/tracks/abc123/download') {
+      assert.equal(init?.redirect, 'manual');
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.test/original.flac' } });
+    }
+    if (url.hostname === 'cdn.test') return flacResponse(url.toString());
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new PublicFallbackProvider(config);
+    const stream = await provider.getStream(JSON.stringify({
+      sourceId: 'audius:abc123', title: 'Track', artist: 'Artist', duration: 180,
+    }), 'LOSSLESS', 'auto');
+    assert.equal(stream?.url, 'https://cdn.test/original.flac');
+    assert.equal(stream?.format, 'flac');
+  } finally { globalThis.fetch = originalFetch; }
+});
