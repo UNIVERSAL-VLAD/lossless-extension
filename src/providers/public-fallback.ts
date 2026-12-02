@@ -50,12 +50,28 @@ export class PublicFallbackProvider implements QobuzProvider {
     if(source==='netease'){
       const u=new URL(this.bases.netease);u.searchParams.set('server','netease');u.searchParams.set('type','url');u.searchParams.set('id',id);u.searchParams.set('br','999000');
       const r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(this.config.requestTimeoutMs)}),url=r.headers.get('location');
-      return url&&/^https:\/\//i.test(url)?{url,manifest:'none',encrypted:false}:null;
+      if(!url||!/^https:\/\//i.test(url))return null;
+      const playable=await this.probeAudioUrl(url);
+      return playable?{url:playable,manifest:'none',encrypted:false}:null;
     }
     const path=source==='arcod'?'/api/player/stream/'+encodeURIComponent(id):'/stream/'+encodeURIComponent(id);
     const b=await this.json(source,path,{quality:source==='arcod'?(quality==='LOSSLESS'?'27':quality==='HIGH'?'7':'5'):quality});
     if(!obj(b)||typeof b.url!=='string'||!/^https:\/\//i.test(b.url)||b.encrypted===true)return null;
-    return {url:b.url,format:typeof b.format==='string'?b.format:undefined,quality:typeof b.quality==='string'?b.quality:quality,manifest:'none',encrypted:false};
+    const playable=await this.probeAudioUrl(b.url);
+    if(!playable)return null;
+    return {url:playable,format:typeof b.format==='string'?b.format:undefined,quality:typeof b.quality==='string'?b.quality:quality,manifest:'none',encrypted:false};
+  }
+  // A syntactically valid HTTPS URL is not necessarily an audio stream. Probe a
+  // tiny byte range so broken API/HTML/JSON URLs are skipped before reaching the player.
+  private async probeAudioUrl(url:string):Promise<string|null>{
+    try{
+      const response=await fetch(url,{headers:{Range:'bytes=0-1'},redirect:'follow',signal:AbortSignal.timeout(this.config.requestTimeoutMs)});
+      const contentType=(response.headers.get('content-type')??'').split(';',1)[0].trim().toLowerCase();
+      const supported=response.ok&&(contentType.startsWith('audio/')||contentType==='application/octet-stream'||contentType==='binary/octet-stream'||contentType==='video/mp2t');
+      const finalUrl=response.url;
+      await response.body?.cancel();
+      return supported&&/^https:\/\//i.test(finalUrl)?finalUrl:null;
+    }catch{return null;}
   }
   private async json(source:Source,path:string,params:Record<string,string>):Promise<unknown>{
     const base=this.bases[source],u=new URL(path.replace(/^\/+/,''),base.endsWith('/')?base:base+'/');
