@@ -69,9 +69,17 @@ export class PublicFallbackProvider implements QobuzProvider {
       const contentType=(response.headers.get('content-type')??'').split(';',1)[0].trim().toLowerCase();
       const supported=response.ok&&(contentType.startsWith('audio/')||contentType==='application/octet-stream'||contentType==='binary/octet-stream'||contentType==='video/mp2t');
       const finalUrl=response.url;
+      let host='unknown', finalHost='unknown';
+      try { host=new URL(url).hostname; } catch {}
+      try { finalHost=new URL(finalUrl).hostname; } catch {}
+      console.warn(JSON.stringify({level:'warn',msg:'public fallback audio probe',host,status:response.status,contentType:contentType||'missing',finalHost,accepted:supported&&/^https:\/\//i.test(finalUrl)}));
       await response.body?.cancel();
       return supported&&/^https:\/\//i.test(finalUrl)?finalUrl:null;
-    }catch{return null;}
+    }catch(error){
+      let host='unknown'; try { host=new URL(url).hostname; } catch {}
+      console.warn(JSON.stringify({level:'warn',msg:'public fallback audio probe failed',host,error:error instanceof Error?error.name:'unknown'}));
+      return null;
+    }
   }
   private async json(source:Source,path:string,params:Record<string,string>):Promise<unknown>{
     const base=this.bases[source],u=new URL(path.replace(/^\/+/,''),base.endsWith('/')?base:base+'/');
