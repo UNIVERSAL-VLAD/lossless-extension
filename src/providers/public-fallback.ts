@@ -1,0 +1,80 @@
+import type { Config } from '../config.js';
+import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
+type Obj = Record<string, unknown>;
+type Source = 'arcod' | 'netease' | 'qobuzmirror';
+const DEFAULTS = { arcod: 'https://arcod.xyz', qobuzmirror: 'https://soundfean-musics.onrender.com/a', netease: 'https://api.qijieya.cn/meting/' };
+export class PublicFallbackProvider implements QobuzProvider {
+  private readonly meta = new Map<string, QobuzTrack>();
+  private readonly bases: Record<Source,string>;
+  constructor(private readonly config: Config) {
+    this.bases = { arcod: DEFAULTS.arcod, qobuzmirror: config.qobuzMirrorBaseUrl ?? DEFAULTS.qobuzmirror, netease: config.neteaseBaseUrl ?? DEFAULTS.netease };
+  }
+  async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
+    const results = await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
+    const rows: QobuzTrack[]=[];
+    for (const result of results) if(result.status==='fulfilled') for(const row of result.value){this.meta.set(row.upstreamId,row);rows.push({...row,upstreamId:JSON.stringify({sourceId:row.upstreamId,title:row.title,artist:row.artist,duration:row.duration})});}
+    if(!rows.length) throw new Error('All public fallback providers failed or returned no results');
+    return rows;
+  }
+  async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream|null> {
+    let sourceId=id, meta=this.meta.get(id);
+    try { const saved=JSON.parse(id) as {sourceId?:string;title?:string;artist?:string;duration?:number}; if(typeof saved.sourceId==='string'){sourceId=saved.sourceId;meta={upstreamId:saved.sourceId,title:saved.title??'',artist:saved.artist,duration:saved.duration};} } catch {}
+    const i=sourceId.indexOf(':'); if(i<1)return null;
+    const source=sourceId.slice(0,i) as Source, raw=sourceId.slice(i+1);
+    try { const own=await this.resolve(source,raw,quality); if(own)return own; } catch {}
+    if(!meta)return null;
+    const query=[meta.artist,meta.title].filter(Boolean).join(' ');
+    const results=await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
+    for(const result of results) if(result.status==='fulfilled'){
+      const match=result.value.find(row=>same(row,meta)); if(!match)continue;
+      const split=match.upstreamId.indexOf(':'); if(split<1)continue;
+      try { const stream=await this.resolve(match.upstreamId.slice(0,split) as Source,match.upstreamId.slice(split+1),quality); if(stream)return stream; } catch {}
+    }
+    return null;
+  }
+  private async arcodSearch(q:string):Promise<QobuzTrack[]>{
+    const b=await this.json('arcod','/api/search',{q,limit:'15'}),d=obj(b)&&obj(b.data)?b.data:undefined;
+    const a=d&&obj(d.tracks)&&Array.isArray(d.tracks.items)?d.tracks.items:[];
+    return a.filter(obj).map(x=>{const al=obj(x.album)?x.album:{},p=obj(x.performer)?x.performer:{},im=obj(al.image)?al.image:{};return make('arcod',x.id,x.title,p.name,al.title,x.duration,im.large);}).filter((x):x is QobuzTrack=>!!x);
+  }
+  private async neteaseSearch(q:string):Promise<QobuzTrack[]>{
+    const u=new URL(this.bases.netease);u.searchParams.set('server','netease');u.searchParams.set('type','search');u.searchParams.set('id',q);u.searchParams.set('limit','15');
+    const b=await this.jsonUrl(u.toString());if(!Array.isArray(b))return [];
+    return b.filter(obj).map(x=>{const id=typeof x.url==='string'?/[?&]id=(\d+)/.exec(x.url)?.[1]:undefined;const artist=Array.isArray(x.artist)?x.artist.join(', '):x.artist;return make('netease',id,x.name,artist,x.album,undefined,x.pic);}).filter((x):x is QobuzTrack=>!!x);
+  }
+  private async qobuzSearch(q:string,quality:Quality):Promise<QobuzTrack[]>{
+    const b=await this.json('qobuzmirror','/search',{q,quality}),a=obj(b)&&Array.isArray(b.tracks)?b.tracks:[];
+    return a.filter(obj).map(x=>make('qobuzmirror',x.id,x.title,x.artist,x.album,x.duration,x.artworkURL)).filter((x):x is QobuzTrack=>!!x);
+  }
+  private async resolve(source:Source,id:string,quality:Quality):Promise<QobuzStream|null>{
+    if(source==='netease'){
+      const u=new URL(this.bases.netease);u.searchParams.set('server','netease');u.searchParams.set('type','url');u.searchParams.set('id',id);u.searchParams.set('br','999000');
+      const r=await fetch(u,{redirect:'manual',signal:AbortSignal.timeout(this.config.requestTimeoutMs)}),url=r.headers.get('location');
+      return url&&/^https:\/\//i.test(url)?{url,manifest:'none',encrypted:false}:null;
+    }
+    const path=source==='arcod'?'/api/player/stream/'+encodeURIComponent(id):'/stream/'+encodeURIComponent(id);
+    const b=await this.json(source,path,{quality:source==='arcod'?(quality==='LOSSLESS'?'27':quality==='HIGH'?'7':'5'):quality});
+    if(!obj(b)||typeof b.url!=='string'||!/^https:\/\//i.test(b.url)||b.encrypted===true)return null;
+    return {url:b.url,format:typeof b.format==='string'?b.format:undefined,quality:typeof b.quality==='string'?b.quality:quality,manifest:'none',encrypted:false};
+  }
+  private async json(source:Source,path:string,params:Record<string,string>):Promise<unknown>{
+    const base=this.bases[source],u=new URL(path.replace(/^\/+/,''),base.endsWith('/')?base:base+'/');
+    for(const [k,v] of Object.entries(params))u.searchParams.set(k,v);return this.jsonUrl(u.toString());
+  }
+  private async jsonUrl(url:string):Promise<unknown>{
+    const r=await fetch(url,{headers:{accept:'application/json','user-agent':'Lossless-Extension/1.0'},signal:AbortSignal.timeout(this.config.requestTimeoutMs)});
+    if(!r.ok)throw new Error('Upstream HTTP '+r.status);return r.json();
+  }
+}
+function obj(v:unknown):v is Obj{return typeof v==='object'&&v!==null;}
+function make(s:Source,id:unknown,title:unknown,artist:unknown,album:unknown,duration:unknown,art:unknown):QobuzTrack|null{
+  if((typeof id!=='string'&&typeof id!=='number')||typeof title!=='string'||!title.trim())return null;
+  const raw=String(id);if(!/^[A-Za-z0-9_-]+$/.test(raw))return null;
+  const d=Number(duration),image=typeof art==='string'&&/^https:\/\//i.test(art)?art:undefined;
+  return {upstreamId:s+':'+raw,title:title.trim(),artist:typeof artist==='string'?artist:undefined,album:typeof album==='string'?album:undefined,duration:Number.isFinite(d)&&d>0?d:undefined,artworkURL:image};
+}
+function same(a:QobuzTrack,b:QobuzTrack):boolean{
+  const n=(v:string|undefined)=>String(v??'').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[^a-z0-9]+/g,' ').trim();
+  const at=n(a.title),bt=n(b.title),aa=n(a.artist),ba=n(b.artist);
+  return !!at&&at===bt&&!!aa&&!!ba&&(aa.includes(ba)||ba.includes(aa))&&(!a.duration||!b.duration||Math.abs(a.duration-b.duration)<=8);
+}
