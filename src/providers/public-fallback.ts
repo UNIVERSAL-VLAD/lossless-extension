@@ -32,6 +32,11 @@ export class PublicFallbackProvider implements QobuzProvider {
   }
 
   async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
+    try { return await Promise.race([this.getStreamWithFallback(id, quality), timeout(8000)]); }
+    catch { return null; }
+  }
+
+  private async getStreamWithFallback(id: string, quality: Quality): Promise<QobuzStream | null> {
     let sourceId = id, meta = this.meta.get(id);
     try {
       const saved = JSON.parse(id) as { sourceId?: string; title?: string; artist?: string; duration?: number };
@@ -88,7 +93,9 @@ export class PublicFallbackProvider implements QobuzProvider {
   }
 
   private async qobuzSearch(query: string): Promise<QobuzTrack[]> {
-    const body = await this.json(this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a/search', { q: query, quality: 'LOSSLESS' });
+    const base = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
+    const searchUrl = new URL('search', base.endsWith('/') ? base : base + '/').toString();
+    const body = await this.json(searchUrl, { q: query, quality: 'LOSSLESS' });
     const items = obj(body) && Array.isArray(body.tracks) ? body.tracks : [];
     return items.filter(obj).map(row => make('qobuzmirror', row.id, row.title, row.artist, row.album, row.duration, row.artworkURL, typeof row.format === 'string' && row.format.toLowerCase() === 'flac' ? 'flac' : undefined)).filter((track): track is QobuzTrack => !!track);
   }
@@ -167,10 +174,14 @@ export class PublicFallbackProvider implements QobuzProvider {
       if (!response.ok) { await response.body?.cancel(); return null; }
       const reader = response.body?.getReader();
       if (!reader) return null;
-      const first = await reader.read();
+      const chunks: number[] = [];
+      while (chunks.length < 4) {
+        const part = await reader.read();
+        if (part.done || !part.value) break;
+        for (const byte of part.value) { chunks.push(byte); if (chunks.length === 4) break; }
+      }
       await reader.cancel().catch(() => undefined);
-      const bytes = first.value;
-      if (!bytes || bytes.length < 4 || !FLAC_SIGNATURE.every((byte, index) => bytes[index] === byte)) return null;
+      if (chunks.length < 4 || !FLAC_SIGNATURE.every((byte, index) => chunks[index] === byte)) return null;
       return /^https:\/\//i.test(response.url) ? response.url : null;
     } catch { return null; }
   }
