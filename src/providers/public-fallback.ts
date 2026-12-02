@@ -10,27 +10,74 @@ export class PublicFallbackProvider implements QobuzProvider {
     this.bases = { arcod: DEFAULTS.arcod, qobuzmirror: config.qobuzMirrorBaseUrl ?? DEFAULTS.qobuzmirror, netease: config.neteaseBaseUrl ?? DEFAULTS.netease };
   }
   async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
-    const results = await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
-    const rows: QobuzTrack[]=[];
-    for (const result of results) if(result.status==='fulfilled') for(const row of result.value){this.meta.set(row.upstreamId,row);rows.push({...row,upstreamId:JSON.stringify({sourceId:row.upstreamId,title:row.title,artist:row.artist,duration:row.duration})});}
-    if(!rows.length) throw new Error('All public fallback providers failed or returned no results');
+    const results = await this.searchSources(query, quality);
+    const rows: QobuzTrack[] = [];
+    for (const row of results) {
+      this.meta.set(row.upstreamId, row);
+      rows.push({ ...row, upstreamId: JSON.stringify({ sourceId: row.upstreamId, title: row.title, artist: row.artist, duration: row.duration }) });
+    }
+    if (!rows.length) throw new Error('All public fallback providers failed or returned no results');
     return rows;
   }
   async getStream(id: string, quality: Quality, _atmos: string): Promise<QobuzStream|null> {
-    let sourceId=id, meta=this.meta.get(id);
-    try { const saved=JSON.parse(id) as {sourceId?:string;title?:string;artist?:string;duration?:number}; if(typeof saved.sourceId==='string'){sourceId=saved.sourceId;meta={upstreamId:saved.sourceId,title:saved.title??'',artist:saved.artist,duration:saved.duration};} } catch {}
-    const i=sourceId.indexOf(':'); if(i<1)return null;
-    const source=sourceId.slice(0,i) as Source, raw=sourceId.slice(i+1);
-    try { const own=await this.resolve(source,raw,quality); if(own)return own; } catch {}
-    if(!meta)return null;
-    const query=[meta.artist,meta.title].filter(Boolean).join(' ');
-    const results=await Promise.allSettled([this.arcodSearch(query),this.neteaseSearch(query),this.qobuzSearch(query,quality)]);
-    for(const result of results) if(result.status==='fulfilled'){
-      const match=result.value.find(row=>same(row,meta)); if(!match)continue;
-      const split=match.upstreamId.indexOf(':'); if(split<1)continue;
-      try { const stream=await this.resolve(match.upstreamId.slice(0,split) as Source,match.upstreamId.slice(split+1),quality); if(stream)return stream; } catch {}
+    let sourceId = id, meta = this.meta.get(id);
+    try {
+      const saved = JSON.parse(id) as { sourceId?: string; title?: string; artist?: string; duration?: number };
+      if (typeof saved.sourceId === 'string') {
+        sourceId = saved.sourceId;
+        meta = { upstreamId: saved.sourceId, title: saved.title ?? '', artist: saved.artist, duration: saved.duration };
+      }
+    } catch {}
+    const split = sourceId.indexOf(':');
+    if (split < 1) return null;
+    const source = sourceId.slice(0, split) as Source;
+    const raw = sourceId.slice(split + 1);
+    try {
+      const own = await this.resolve(source, raw, quality);
+      if (own) return own;
+    } catch (error) {
+      console.warn(JSON.stringify({ level: 'warn', msg: 'public fallback source resolution failed', source, error: error instanceof Error ? error.name : 'unknown' }));
+    }
+    if (!meta) return null;
+
+    // Do not retry the provider that just failed: the old flow searched it again
+    // and could return the same rate-limited stream URL a second time.
+    const queries = [...new Set([[meta.artist, meta.title].filter(Boolean).join(' '), meta.title].filter(Boolean))];
+    for (const query of queries) {
+      const alternatives = await this.searchSources(query, quality, source);
+      const matches = alternatives.filter(row => same(row, meta!));
+      for (const match of matches) {
+        const candidateSplit = match.upstreamId.indexOf(':');
+        if (candidateSplit < 1) continue;
+        const candidateSource = match.upstreamId.slice(0, candidateSplit) as Source;
+        try {
+          const stream = await this.resolve(candidateSource, match.upstreamId.slice(candidateSplit + 1), quality);
+          if (stream) return stream;
+        } catch (error) {
+          console.warn(JSON.stringify({ level: 'warn', msg: 'public fallback alternative failed', source: candidateSource, error: error instanceof Error ? error.name : 'unknown' }));
+        }
+      }
     }
     return null;
+  }
+  private async searchSources(query: string, quality: Quality, skipSource?: Source): Promise<QobuzTrack[]> {
+    const sources: Array<{ source: Source; search: () => Promise<QobuzTrack[]> }> = [
+      { source: 'arcod', search: () => this.arcodSearch(query) },
+      { source: 'netease', search: () => this.neteaseSearch(query) },
+      { source: 'qobuzmirror', search: () => this.qobuzSearch(query, quality) },
+    ];
+    const active = sources.filter(item => item.source !== skipSource);
+    const results = await Promise.all(active.map(async item => {
+      try {
+        const tracks = await item.search();
+        console.warn(JSON.stringify({ level: 'info', msg: 'public fallback search', source: item.source, count: tracks.length }));
+        return tracks;
+      } catch (error) {
+        console.warn(JSON.stringify({ level: 'warn', msg: 'public fallback search failed', source: item.source, error: error instanceof Error ? error.name : 'unknown' }));
+        return [];
+      }
+    }));
+    return results.flat();
   }
   private async arcodSearch(q:string):Promise<QobuzTrack[]>{
     const b=await this.json('arcod','/api/search',{q,limit:'15'}),d=obj(b)&&obj(b.data)?b.data:undefined;
