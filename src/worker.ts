@@ -80,13 +80,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const quality = parseQuality(params.get("quality") ?? undefined);
       const atmos = params.get("atmos") ?? "auto";
       const id = decodeURIComponent(rawId ?? "");
-      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw notFound("track not found");
+      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
-      if (!upstreamId) throw notFound("track not available");
+      if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
       const stream = await provider.getStream(upstreamId, quality, atmos);
       if (!stream) throw notFound("track not available");
       try { return json(streamResponse(stream, quality)); }
-      catch { throw notFound("track has no playable rendition"); }
+      catch { throw new AppError(502, "Provider returned a stream that cannot be played", true, "STREAM_RENDITION_INVALID", { stage: "stream_validation" }); }
     });
   };
 
