@@ -115,7 +115,17 @@ export default {
           return request.method === "HEAD" ? new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers }) : response;
         }
       }
-      return json({ error: "not found" }, 404);
+      const requestId = crypto.randomUUID();
+      console.error(JSON.stringify({
+        level: "error", requestId, code: "ROUTE_NOT_FOUND",
+        method: request.method, path: url.pathname,
+      }));
+      return json({
+        error: "No Worker route matches this request",
+        code: "ROUTE_NOT_FOUND",
+        requestId,
+        details: { method: request.method, path: url.pathname },
+      }, 404, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
     } catch (error) {
       if (error instanceof AppError) {
         const requestId = crypto.randomUUID();
