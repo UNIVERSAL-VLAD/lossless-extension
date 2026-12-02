@@ -256,6 +256,8 @@ main.searching .hero { padding-bottom: 6px; }
   font-size: 12px; color: var(--on-surface-var); margin-top: 2px;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
+#playbackStatus { font-size: 11px; color: var(--on-surface-var); margin-top: 2px; overflow-wrap: anywhere; }
+#playbackStatus.error { color: #ffb4ab; }
 .player-chip {
   font-size: 9px; font-weight: 700; letter-spacing: .5px;
   text-transform: uppercase; color: var(--primary);
@@ -368,6 +370,7 @@ footer {
       <div class="player-meta">
         <div id="nowPlaying" class="player-title">Nothing playing</div>
         <div id="nowArtist" class="player-artist"></div>
+        <div id="playbackStatus" role="status" aria-live="polite"></div>
       </div>
       <span id="nowQuality" class="player-chip"></span>
     </div>
@@ -380,6 +383,7 @@ footer {
 <script>
 (function(){
   var lastTracks = [];
+  var playRequest = 0;
 
   function el(id){ return document.getElementById(id); }
 
@@ -392,11 +396,38 @@ footer {
         } else { done(new Error('HTTP ' + x.status)); }
       }
     };
+    x.timeout = 15000;
+    x.onerror = function(){ done(new Error("Network error")); };
+    x.ontimeout = function(){ done(new Error("Request timed out")); };
     x.open('GET', url, true);
     x.send();
   }
 
   function setStatus(html){ el('status').innerHTML = html; }
+
+  function playbackStatus(message, isError){
+    var node = el("playbackStatus");
+    node.textContent = message || "";
+    node.className = isError ? "error" : "";
+  }
+
+  function mediaErrorMessage(audio){
+    var error = audio.error;
+    if(!error) return "Unknown media error";
+    var messages = {1:"Playback aborted",2:"Network error while loading audio",3:"Audio decoding failed",4:"Browser cannot play this audio format or source"};
+    return (messages[error.code] || "Unknown media error") + " (MediaError " + error.code + ")";
+  }
+
+  function audioHost(url){
+    try { return new URL(url, window.location.href).hostname; }
+    catch (_) { return "unknown host"; }
+  }
+
+  function formatTime(seconds){
+    if(!Number.isFinite(seconds)) return "--:--";
+    var value = Math.max(0, Math.floor(seconds));
+    return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
+  }
 
   function clearPlaying(){
     document.querySelectorAll('.card.playing').forEach(function(c){ c.classList.remove('playing'); });
@@ -462,25 +493,49 @@ footer {
     return false;
   };
 
+  var audio = el("audio");
+  audio.addEventListener("loadedmetadata", function(){
+    playbackStatus("Metadata loaded · " + formatTime(audio.duration) + " · readyState " + audio.readyState, false);
+  });
+  audio.addEventListener("canplay", function(){ playbackStatus("Audio ready · " + formatTime(audio.duration), false); });
+  audio.addEventListener("playing", function(){ playbackStatus("Playing · " + formatTime(audio.duration), false); });
+  audio.addEventListener("waiting", function(){ playbackStatus("Buffering audio…", false); });
+  audio.addEventListener("stalled", function(){ playbackStatus("Stream stalled while downloading audio", true); });
+  audio.addEventListener("error", function(){
+    var host = audioHost(audio.currentSrc || audio.src);
+    playbackStatus(mediaErrorMessage(audio) + " · source: " + host, true);
+  });
+  audio.addEventListener("emptied", function(){ playbackStatus("", false); });
+
   window.playTrack = function(index){
+    var requestId = ++playRequest;
     var t = lastTracks[index];
     if(!t) return;
     setPlaying(index);
     el('player-bar').classList.add('active');
     el('nowPlaying').textContent = t.title || 'Loading\u2026';
+    playbackStatus("Requesting stream…", false);
     el('nowArtist').textContent = t.artist || '';
     el('nowQuality').textContent = t.audioQuality || t.format || 'FLAC';
     var art = el('playerArt');
     if(t.artworkURL){ art.src = t.artworkURL; art.style.display = 'block'; }
     else { art.style.display = 'none'; }
     xhr('/stream/' + encodeURIComponent(t.id) + '?quality=LOSSLESS&atmos=auto', function(err, data){
+      if(requestId !== playRequest) return;
       if(err || !data || !data.url){
+        playbackStatus("Stream request failed: " + (err ? err.message : "response has no audio URL"), true);
         el('nowPlaying').textContent = 'Track unavailable';
         el('nowArtist').textContent = '';
         clearPlaying(); return;
       }
-      var audio = el('audio');
-      audio.src = data.url; audio.load(); audio.play().catch(function(){});
+      var host = audioHost(data.url);
+      var details = [data.format || data.codec || "format not specified", data.quality || "quality not specified"].join(" · ");
+      playbackStatus("Loading from " + host + " · " + details, false);
+      audio.src = data.url; audio.load();
+      audio.play().catch(function(error){
+        if(requestId !== playRequest) return;
+        playbackStatus("Play failed: " + (error && error.name ? error.name : "UnknownError") + (error && error.message ? " — " + error.message : "") + " · source: " + host, true);
+      });
     });
   };
 
