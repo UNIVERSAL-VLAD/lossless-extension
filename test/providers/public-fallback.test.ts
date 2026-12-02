@@ -79,7 +79,13 @@ test('rejects a non-FLAC payload even when the URL ends in .flac', async () => {
   }) as typeof fetch;
   try {
     const provider = new PublicFallbackProvider(config);
-    const stream = await provider.getStream(JSON.stringify({ sourceId: 'qobuzdl:11', title: 'Track', artist: 'Artist' }), 'LOSSLESS', 'auto');
-    assert.equal(stream, null);
+    await assert.rejects(
+      provider.getStream(JSON.stringify({ sourceId: 'qobuzdl:11', title: 'Track', artist: 'Artist' }), 'LOSSLESS', 'auto'),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'FLAC_STREAM_UNAVAILABLE');
+        assert.ok(Array.isArray((error as { details?: { attempts?: unknown[] } }).details?.attempts));
+        return true;
+      },
+    );
   } finally { globalThis.fetch = originalFetch; }
 });

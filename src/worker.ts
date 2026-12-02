@@ -80,13 +80,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const quality = parseQuality(params.get("quality") ?? undefined);
       const atmos = params.get("atmos") ?? "auto";
       const id = decodeURIComponent(rawId ?? "");
-      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw notFound("track not found");
+      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
-      if (!upstreamId) throw notFound("track not available");
+      if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
       const stream = await provider.getStream(upstreamId, quality, atmos);
       if (!stream) throw notFound("track not available");
       try { return json(streamResponse(stream, quality)); }
-      catch { throw notFound("track has no playable rendition"); }
+      catch { throw new AppError(502, "Provider returned a stream that cannot be played", true, "STREAM_RENDITION_INVALID", { stage: "stream_validation" }); }
     });
   };
 
@@ -117,7 +117,12 @@ export default {
       }
       return json({ error: "not found" }, 404);
     } catch (error) {
-      if (error instanceof AppError) return json({ error: error.message }, error.statusCode);
+      if (error instanceof AppError) {
+        const requestId = crypto.randomUUID();
+        console.error(JSON.stringify({ level: "error", requestId, code: error.code, status: error.statusCode, message: error.message, details: error.details }));
+        return json({ error: error.message, code: error.code, requestId, ...(error.details ? { details: error.details } : {}) },
+          error.statusCode, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
+      }
       const candidate = error as { statusCode?: unknown; status?: unknown };
       const status = typeof candidate?.statusCode === "number" ? candidate.statusCode :
         typeof candidate?.status === "number" ? candidate.status : 500;
