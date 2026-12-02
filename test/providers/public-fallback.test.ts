@@ -89,3 +89,29 @@ test('rejects a non-FLAC payload even when the URL ends in .flac', async () => {
     );
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test('Arcod retries numeric Qobuz quality IDs and accepts only verified FLAC', async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'arcod.xyz' && url.pathname === '/api/player/stream/31') {
+      const quality = url.searchParams.get('quality') ?? '';
+      requested.push(quality);
+      if (quality === '27') return Response.json({ error: 'tier unavailable' }, { status: 400 });
+      if (quality === '7') return Response.json({ url: 'https://cdn.test/arcod.flac', format: 'flac' });
+      return Response.json({ error: 'unexpected quality' }, { status: 400 });
+    }
+    if (url.hostname === 'cdn.test') return flacResponse(url.toString());
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new PublicFallbackProvider(config);
+    const stream = await provider.getStream(JSON.stringify({
+      sourceId: 'arcod:31', title: 'Track', artist: 'Artist', duration: 180,
+    }), 'LOSSLESS', 'auto');
+    assert.deepEqual(requested, ['27', '7']);
+    assert.equal(stream?.url, 'https://cdn.test/arcod.flac');
+    assert.equal(stream?.format, 'flac');
+  } finally { globalThis.fetch = originalFetch; }
+});

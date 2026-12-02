@@ -48,8 +48,14 @@ export class QobuzDlProvider implements QobuzProvider {
       } catch (error) {
         if (error instanceof UpstreamError) {
           if (error.status !== 502 || attempt >= this.config.upstreamRetries) throw error;
+          lastError = error;
+        } else if (error instanceof Error && (error.name === 'AbortError' || /timeout|abort/i.test(error.message))) {
+          lastError = new UpstreamError(504, 'QOBUZDL_TIMEOUT');
+        } else if (error instanceof Error && error.name === 'TypeError') {
+          lastError = new UpstreamError(502, 'QOBUZDL_NETWORK_ERROR');
+        } else {
+          lastError = new UpstreamError(502, 'QOBUZDL_REQUEST_ERROR');
         }
-        lastError = error;
       } finally { clearTimeout(timeout); }
       await delay(200 * 2 ** attempt);
     }

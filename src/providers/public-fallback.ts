@@ -180,9 +180,25 @@ export class PublicFallbackProvider implements QobuzProvider {
     }
     const mirrorBase = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
     const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
-    const body = await this.json(path, { quality: 'LOSSLESS' });
-    if (!obj(body) || typeof body.url !== 'string' || body.encrypted === true || (typeof body.format === 'string' && body.format.toLowerCase() !== 'flac')) return null;
-    return this.verifiedFlac(body.url);
+    // Arcod expects Qobuz quality IDs, not the extension's "LOSSLESS" label.
+    // Try lossless tiers from highest to CD quality and verify every URL.
+    const qualityIds = source === 'arcod'
+      ? quality === 'LOSSLESS' ? ['27', '7', '6'] : quality === 'HIGH' ? ['7', '6'] : ['5']
+      : [quality];
+    let lastError: unknown;
+    for (const qualityId of qualityIds) {
+      try {
+        const body = await this.json(path, { quality: qualityId });
+        if (!obj(body) || typeof body.url !== 'string' || body.encrypted === true ||
+            (typeof body.format === 'string' && body.format.toLowerCase() !== 'flac')) continue;
+        const stream = await this.verifiedFlac(body.url);
+        if (stream) return stream;
+      } catch (error) {
+        lastError = error;
+      }
+    }
+    if (lastError) throw lastError;
+    return null;
   }
 
   private async verifiedFlac(url: string): Promise<QobuzStream | null> {
@@ -242,10 +258,15 @@ function same(a: QobuzTrack, b: QobuzTrack): boolean {
 function obj(value: unknown): value is Obj { return typeof value === 'object' && value !== null; }
 function safeError(error: unknown): string {
   if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
-  const status = /HTTP[_ ](\d{3})/.exec(error.message)?.[1];
-  if (/^(FLAC_|JAMENDO_)/.test(error.message)) return error.message.slice(0, 64);
+  const message = error.message || '';
+  // Keep provider-specific, deliberately sanitized diagnostic codes.
+  if (/^(?:FLAC_|JAMENDO_|QOBUZDL_|INSTABLE_)[A-Z0-9_]+$/.test(message)) return message;
+  const status = /HTTP[_ ](\d{3})/.exec(message)?.[1] ??
+    (typeof (error as Error & { status?: unknown }).status === 'number'
+      ? String((error as Error & { status: number }).status) : undefined);
   if (status) return 'UPSTREAM_HTTP_' + status;
-  if (/timeout|timed out|abort/i.test(error.message) || error.name === 'AbortError') return 'UPSTREAM_TIMEOUT';
+  if (/timeout|timed out|abort/i.test(message) || error.name === 'AbortError') return 'UPSTREAM_TIMEOUT';
+  if (error.name === 'TypeError') return 'UPSTREAM_NETWORK_ERROR';
   return error.name || 'UNKNOWN_ERROR';
 }
 function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> { return new Promise((resolve, reject) => { const timer = setTimeout(() => reject(new Error('source timeout')), ms); promise.then(value => { clearTimeout(timer); resolve(value); }, error => { clearTimeout(timer); reject(error); }); }); }

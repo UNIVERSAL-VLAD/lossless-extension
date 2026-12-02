@@ -29,13 +29,15 @@ export class InstableProvider implements QobuzProvider {
     try {
       const response = await fetch(url, { headers: { accept: 'application/json', 'accept-language': 'en-US,en;q=0.9', 'user-agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/131 Safari/537.36', referer: `${base.replace(/\/$/, '')}/`, origin: base.replace(/\/$/, '') }, signal: controller.signal });
       let body: unknown;
-      try { body = await response.json(); } catch { throw new UpstreamError(502, 'Instable returned invalid JSON'); }
-      if (!response.ok) throw new UpstreamError(response.status >= 500 ? 502 : response.status, 'Instable request failed');
-      if (isRecord(body) && body.success === false) throw new UpstreamError(502, 'Instable request failed');
+      try { body = await response.json(); } catch { throw new UpstreamError(502, 'INSTABLE_INVALID_JSON'); }
+      if (!response.ok) throw new UpstreamError(response.status >= 500 ? 502 : response.status, `INSTABLE_HTTP_${response.status}`);
+      if (isRecord(body) && body.success === false) throw new UpstreamError(502, 'INSTABLE_UPSTREAM_REJECTED');
       return body;
     } catch (error) {
       if (error instanceof UpstreamError) throw error;
-      throw new UpstreamError(502, 'Instable request failed');
+      if (error instanceof Error && (/timeout|abort/i.test(error.message) || error.name === 'AbortError')) throw new UpstreamError(504, 'INSTABLE_TIMEOUT');
+      if (error instanceof Error && error.name === 'TypeError') throw new UpstreamError(502, 'INSTABLE_NETWORK_ERROR');
+      throw new UpstreamError(502, 'INSTABLE_REQUEST_ERROR');
     } finally { clearTimeout(timeout); }
   }
 }
