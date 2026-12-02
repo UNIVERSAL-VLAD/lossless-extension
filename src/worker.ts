@@ -117,7 +117,12 @@ export default {
       }
       return json({ error: "not found" }, 404);
     } catch (error) {
-      if (error instanceof AppError) return json({ error: error.message }, error.statusCode);
+      if (error instanceof AppError) {
+        const requestId = crypto.randomUUID();
+        console.error(JSON.stringify({ level: "error", requestId, code: error.code, status: error.statusCode, message: error.message, details: error.details }));
+        return json({ error: error.message, code: error.code, requestId, ...(error.details ? { details: error.details } : {}) },
+          error.statusCode, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
+      }
       const candidate = error as { statusCode?: unknown; status?: unknown };
       const status = typeof candidate?.statusCode === "number" ? candidate.statusCode :
         typeof candidate?.status === "number" ? candidate.status : 500;
