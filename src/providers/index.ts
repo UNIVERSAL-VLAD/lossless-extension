@@ -1,7 +1,5 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider } from '../types.js';
-import { StubQobuzProvider } from './stub.js';
-import { HttpQobuzProvider } from './http.js';
 import { QobuzDlProvider } from './qobuzdl.js';
 import { LastBabeProvider } from './lastbabe.js';
 import { MonochromeProvider } from './monochrome.js';
