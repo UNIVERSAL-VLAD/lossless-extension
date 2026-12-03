@@ -198,7 +198,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       });
     }
 
-    if (provider instanceof MonochromeProvider) {\n      // Audio responses must never be cached: Echo requests multiple independent byte ranges.
+    if (provider instanceof MonochromeProvider) {
+      // Audio responses must never be cached: Echo requests multiple independent byte ranges.
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
@@ -256,7 +257,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         }
 
         const responseHeaders = new Headers({
-          "Content-Type": /^audio\\//i.test(upstreamResponse.headers.get("Content-Type") ?? "")\n            ? upstreamResponse.headers.get("Content-Type")!\n            : "audio/flac",
+          "Content-Type": /^audio\//i.test(upstreamResponse.headers.get("Content-Type") ?? "")
+            ? upstreamResponse.headers.get("Content-Type")!
+            : "audio/flac",
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
