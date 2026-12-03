@@ -256,7 +256,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         }
 
         const responseHeaders = new Headers({
-          "Content-Type": upstreamResponse.headers.get("Content-Type") ?? "audio/flac",
+          "Content-Type": /^audio\\//i.test(upstreamResponse.headers.get("Content-Type") ?? "")\n            ? upstreamResponse.headers.get("Content-Type")!\n            : "audio/flac",
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
