@@ -1,0 +1,169 @@
+import type { Config } from '../config.js';
+import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
+import { UpstreamError } from './http.js';
+
+type RecordValue = Record<string, unknown>;
+
+/** NetEase Cloud Music adapter using the documented Meting-compatible API. */
+export class NeteaseProvider implements QobuzProvider {
+  constructor(private readonly config: Config) {}
+
+  async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
+    const body = await this.request({ type: 'search', id: query, limit: '20', page: '1' });
+    if (!Array.isArray(body)) throw new UpstreamError(502, 'NetEase search returned an invalid response');
+    const seen = new Set<string>();
+    return body.filter(isRecord).flatMap((row): QobuzTrack[] => {
+      const id = songId(row);
+      const title = stringValue(row.name) ?? stringValue(row.title);
+      if (!id || !title?.trim() || seen.has(id)) return [];
+      seen.add(id);
+      const artist = artistName(row.artist ?? row.author);
+      const album = albumName(row.album);
+      const artworkURL = stringValue(row.pic) ?? stringValue(row.artworkURL);
+      const rawDuration = Number(row.duration ?? row.time);
+      const duration = Number.isFinite(rawDuration) && rawDuration > 0
+        ? Math.round(rawDuration > 10000 ? rawDuration / 1000 : rawDuration)
+        : undefined;
+      return [{
+        upstreamId: id,
+        title: title.trim(),
+        artist,
+        album,
+        duration,
+        artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : undefined,
+        format: 'flac',
+        audioQuality: 'LOSSLESS',
+      }];
+    });
+  }
+
+  async getStream(trackId: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
+    if (!/^\d+$/.test(trackId)) return null;
+    const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
+    const response = await this.request({ type: 'url', id: trackId, br }, true);
+    const audioUrl = response.url;
+    if (!audioUrl) return null;
+
+    const detected = await this.inspectAudio(audioUrl);
+    if (!detected) return null;
+    // Never label a lossy fallback as lossless.
+    if (quality === 'LOSSLESS' && detected.codec !== 'flac') return null;
+    return {
+      url: audioUrl,
+      format: detected.codec,
+      codec: detected.codec,
+      container: detected.codec,
+      manifest: 'none',
+      encrypted: false,
+      quality: detected.codec === 'flac' ? 'LOSSLESS' : quality,
+    };
+  }
+
+  private baseUrl(): URL {
+    return new URL(this.config.neteaseBaseUrl ?? 'https://api.qijieya.cn/meting/');
+  }
+
+  private async request(params: Record<string, string>, allowRedirect = false): Promise<{ url?: string } | unknown> {
+    const url = this.baseUrl();
+    for (const [key, value] of Object.entries({ server: 'netease', ...params })) url.searchParams.set(key, value);
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    try {
+      const response = await fetch(url, {
+        headers: { accept: 'application/json, text/plain, */*', 'user-agent': 'Mozilla/5.0 EchoMusic Lossless Addon' },
+        redirect: allowRedirect ? 'manual' : 'follow',
+        signal: controller.signal,
+      });
+      if (allowRedirect && response.status >= 300 && response.status < 400) {
+        const location = response.headers.get('location');
+        if (!location) throw new UpstreamError(502, 'NetEase returned a redirect without a Location header');
+        return { url: new URL(location, url).toString() };
+      }
+      if (!response.ok) throw new UpstreamError(response.status >= 500 ? 502 : response.status, `NetEase API returned HTTP ${response.status}`);
+      if (allowRedirect) {
+        const text = (await response.text()).trim();
+        if (/^https:\/\//i.test(text)) return { url: text };
+        try {
+          const body: unknown = JSON.parse(text);
+          if (isRecord(body) && typeof body.url === 'string') return { url: body.url };
+        } catch { /* The response may be a non-JSON API error. */ }
+        return {};
+      }
+      try { return await response.json(); }
+      catch { throw new UpstreamError(502, 'NetEase API returned invalid JSON'); }
+    } catch (error) {
+      if (error instanceof UpstreamError) throw error;
+      if (error instanceof Error && error.name === 'AbortError') throw new UpstreamError(504, 'NetEase API request timed out');
+      throw new UpstreamError(502, 'NetEase API request failed');
+    } finally { clearTimeout(timeout); }
+  }
+
+  private async inspectAudio(url: string): Promise<{ codec: 'flac' | 'mp3' } | null> {
+    let parsed: URL;
+    try { parsed = new URL(url); } catch { return null; }
+    if (parsed.protocol !== 'https:') return null;
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    try {
+      const response = await fetch(parsed, {
+        headers: { Range: 'bytes=0-15', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      if (!response.ok && response.status !== 206) return null;
+      const reader = response.body?.getReader();
+      if (!reader) return null;
+      const chunks: Uint8Array[] = [];
+      let length = 0;
+      try {
+        while (length < 4) {
+          const part = await reader.read();
+          if (part.done) break;
+          chunks.push(part.value);
+          length += part.value.length;
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      const bytes = new Uint8Array(Math.min(length, 4));
+      let offset = 0;
+      for (const chunk of chunks) {
+        const count = Math.min(chunk.length, bytes.length - offset);
+        bytes.set(chunk.subarray(0, count), offset);
+        offset += count;
+        if (offset >= bytes.length) break;
+      }
+      if (bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43)
+        return { codec: 'flac' };
+      if (bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33)
+        return { codec: 'mp3' };
+      if (bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0)
+        return { codec: 'mp3' };
+      return null;
+    } catch {
+      return null;
+    } finally { clearTimeout(timeout); }
+  }
+}
+
+function songId(row: RecordValue): string | undefined {
+  const direct = row.id;
+  if ((typeof direct === 'string' || typeof direct === 'number') && /^\d+$/.test(String(direct))) return String(direct);
+  const playback = stringValue(row.url);
+  if (!playback) return undefined;
+  try {
+    const id = new URL(playback).searchParams.get('id');
+    return id && /^\d+$/.test(id) ? id : undefined;
+  } catch { return undefined; }
+}
+
+function artistName(value: unknown): string | undefined {
+  if (typeof value === 'string') return value;
+  if (Array.isArray(value)) return value.map(item => typeof item === 'string' ? item : isRecord(item) ? stringValue(item.name) : undefined).filter(Boolean).join(', ') || undefined;
+  return isRecord(value) ? stringValue(value.name) : undefined;
+}
+function albumName(value: unknown): string | undefined {
+  return typeof value === 'string' ? value : isRecord(value) ? stringValue(value.name) ?? stringValue(value.title) : undefined;
+}
+function stringValue(value: unknown): string | undefined { return typeof value === 'string' && value.trim() ? value.trim() : undefined; }
+function isRecord(value: unknown): value is RecordValue { return typeof value === 'object' && value !== null; }
