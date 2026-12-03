@@ -169,10 +169,12 @@ export class PublicFallbackProvider implements QobuzProvider {
     if (!this.config.jamendoClientId) return [];
     const url = new URL('https://api.jamendo.com/v3.0/tracks/');
     url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('format', 'json'); url.searchParams.set('limit', '10');
-    url.searchParams.set('namesearch', query); url.searchParams.set('audioformat', 'flac');
+    url.searchParams.set('namesearch', query); url.searchParams.set('audioformat', 'flac'); url.searchParams.set('audiodlformat', 'flac');
     const body = await this.jsonUrl(url.toString());
     const items = obj(body) && Array.isArray(body.results) ? body.results : [];
-    return items.filter(obj).map(row => make('jamendo', row.id, row.name, row.artist_name, row.album_name, row.duration, row.image, 'flac')).filter((track): track is QobuzTrack => !!track);
+    return items.filter(obj).filter(row => row.audiodownload_allowed === true)
+      .map(row => make('jamendo', row.id, row.name, row.artist_name, row.album_name, row.duration, row.image, 'flac'))
+      .filter((track): track is QobuzTrack => !!track);
   }
 
   private async resolve(source: Source, id: string, quality: Quality): Promise<QobuzStream | null> {
@@ -207,12 +209,18 @@ export class PublicFallbackProvider implements QobuzProvider {
     if (source === 'jamendo') {
       if (!this.config.jamendoClientId || !/^\d+$/.test(id)) return null;
       const url = new URL('https://api.jamendo.com/v3.0/tracks/file/');
-      url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('id', id); url.searchParams.set('audioformat', 'flac'); url.searchParams.set('action', 'stream');
+      url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('id', id);
+      url.searchParams.set('audioformat', 'flac'); url.searchParams.set('audiodlformat', 'flac'); url.searchParams.set('action', 'stream');
       const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
       const location = response.headers.get('location');
-      if (!response.ok && response.status !== 302 && response.status !== 301) throw new Error(`JAMENDO_HTTP_${response.status}`);
+      if (![301, 302, 303, 307, 308].includes(response.status)) {
+        await response.body?.cancel();
+        throw new Error(`JAMENDO_HTTP_${response.status}`);
+      }
       if (!location) throw new Error('JAMENDO_NO_STREAM_REDIRECT');
-      return this.verifiedFlac(location);
+      const target = new URL(location, url);
+      if (target.protocol !== 'https:') throw new Error('JAMENDO_INVALID_REDIRECT');
+      return this.verifiedFlac(target.toString());
     }
     const mirrorBase = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
     const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
