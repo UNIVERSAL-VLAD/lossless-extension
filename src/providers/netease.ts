@@ -31,8 +31,6 @@ export class NeteaseProvider implements QobuzProvider {
         album,
         duration,
         artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : undefined,
-        format: 'flac',
-        audioQuality: 'LOSSLESS',
       }];
     });
   }
