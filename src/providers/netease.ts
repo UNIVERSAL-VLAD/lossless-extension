@@ -36,7 +36,7 @@ export class NeteaseProvider implements QobuzProvider {
   }
 
   async diagnoseStream(trackId: string, quality: Quality): Promise<Record<string, unknown>> {
-    if (!/^\\d+$/.test(trackId)) return { stage: 'track_id', error: 'invalid_numeric_track_id' };
+    if (!/^\d+$/.test(trackId)) return { stage: 'track_id', error: 'invalid_numeric_track_id' };
     const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
     const apiUrl = this.baseUrl();
     for (const [key, value] of Object.entries({ server: 'netease', type: 'url', id: trackId, br })) apiUrl.searchParams.set(key, value);
@@ -52,11 +52,11 @@ export class NeteaseProvider implements QobuzProvider {
       let audioUrl: URL | undefined;
       if (apiResponse.status >= 300 && apiResponse.status < 400 && location) {
         audioUrl = new URL(location, apiUrl);
-      } else if (apiResponse.ok && /json|text\\//i.test(apiResponse.headers.get('content-type') ?? '')) {
+      } else if (apiResponse.ok && /json|text\//i.test(apiResponse.headers.get('content-type') ?? '')) {
         const text = (await apiResponse.text()).trim();
         let body: unknown;
         try { body = JSON.parse(text); } catch { body = undefined; }
-        const candidate = isRecord(body) ? stringValue(body.url) : /^https:\\/\\//i.test(text) ? text : undefined;
+        const candidate = isRecord(body) ? stringValue(body.url) : /^https:\/\//i.test(text) ? text : undefined;
         if (candidate) audioUrl = new URL(candidate);
         else return { stage: 'api_resolution', apiStatus: apiResponse.status, apiContentType: apiResponse.headers.get('content-type'), error: 'api_response_has_no_audio_url' };
       } else if (apiResponse.ok) {
