@@ -5,7 +5,7 @@ Self-hosted FLAC audio addon for Echo Music. The normal addon route uses **Monoc
 ## Cloudflare Workers deployment
 
 1. Import this repository in **Cloudflare Dashboard → Workers & Pages**.
-2. Add `QOBUZ_ID_SECRET` under **Settings → Variables and Secrets` (generate with `openssl rand -hex 32`).
+2. Add `QOBUZ_ID_SECRET` under **Settings → Variables and Secrets** (generate with `openssl rand -hex 32`).
 3. Deploy with `npm run deploy:worker`.
 
 Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music → Settings → Sources → Add an Addon.
