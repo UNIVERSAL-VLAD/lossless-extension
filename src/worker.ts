@@ -22,6 +22,7 @@ const manifests = {
   deezer: { id: "com.EchoMusic.qobuz.deezer", name: "Deezer Fallback", version: "1.0.0" },
   eljohnzc: { id: "com.EchoMusic.qobuz.eljohnzc", name: "Eljohnzc Lossless", version: "1.0.0" },
   instable: { id: "com.EchoMusic.qobuz.instable", name: "Instable Lossless", version: "1.0.0" },
+  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -149,6 +150,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
   registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
   registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
+  registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
   return routes;
 }
 
