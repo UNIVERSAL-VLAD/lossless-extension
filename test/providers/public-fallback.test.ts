@@ -161,3 +161,60 @@ test('Audius search lists only tracks with a downloadable original FLAC file', a
     assert.ok(rows[0]?.upstreamId.includes('audius:flac123'));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+
+test('Jamendo lists and resolves only tracks with permitted FLAC downloads', async () => {
+  const originalFetch = globalThis.fetch;
+  const requests: URL[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requests.push(url);
+    if (url.hostname === 'api.jamendo.com' && url.pathname === '/v3.0/tracks/') {
+      assert.equal(url.searchParams.get('audioformat'), 'flac');
+      assert.equal(url.searchParams.get('audiodlformat'), 'flac');
+      return Response.json({ results: [
+        { id: 501, name: 'Allowed FLAC', artist_name: 'Artist', duration: 180, audiodownload_allowed: true },
+        { id: 502, name: 'Preview only', artist_name: 'Artist', duration: 180, audiodownload_allowed: false },
+      ] });
+    }
+    if (url.hostname === 'api.jamendo.com' && url.pathname === '/v3.0/tracks/file/') {
+      assert.equal(url.searchParams.get('audioformat'), 'flac');
+      assert.equal(url.searchParams.get('audiodlformat'), 'flac');
+      assert.equal(url.searchParams.get('id'), '501');
+      assert.equal(init?.redirect, 'manual');
+      return new Response(null, { status: 302, headers: { location: 'https://cdn.test/jamendo-original.flac' } });
+    }
+    if (url.hostname === 'cdn.test') return flacResponse(url.toString());
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new PublicFallbackProvider({ ...config, jamendoClientId: 'test-client' });
+    const rows = await provider.search('Artist Allowed', 'LOSSLESS', 'auto');
+    assert.deepEqual(rows.filter(row => row.upstreamId.includes('jamendo:')).map(row => row.title), ['Allowed FLAC']);
+    const stream = await provider.getStream(JSON.stringify({
+      sourceId: 'jamendo:501', title: 'Allowed FLAC', artist: 'Artist', duration: 180,
+    }), 'LOSSLESS', 'auto');
+    assert.equal(stream?.url, 'https://cdn.test/jamendo-original.flac');
+    assert.equal(stream?.format, 'flac');
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Jamendo rejects downloads without an HTTPS redirect', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.hostname === 'api.jamendo.com' && url.pathname === '/v3.0/tracks/file/')
+      return new Response(null, { status: 302, headers: { location: 'http://cdn.test/not-secure.flac' } });
+    return new Response('not found', { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new PublicFallbackProvider({ ...config, jamendoClientId: 'test-client' });
+    await assert.rejects(
+      provider.getStream(JSON.stringify({ sourceId: 'jamendo:501', title: 'Track', artist: 'Artist' }), 'LOSSLESS', 'auto'),
+      (error: unknown) => {
+        assert.equal((error as { code?: string }).code, 'FLAC_STREAM_UNAVAILABLE');
+        return true;
+      },
+    );
+  } finally { globalThis.fetch = originalFetch; }
+});
