@@ -4,7 +4,8 @@ import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
-import { MonochromeProvider } from "./providers/monochrome.js";\nimport { NeteaseProvider } from "./providers/netease.js";
+import { MonochromeProvider } from "./providers/monochrome.js";
+import { NeteaseProvider } from "./providers/netease.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
