@@ -35,6 +35,56 @@ export class NeteaseProvider implements QobuzProvider {
     });
   }
 
+  async diagnoseStream(trackId: string, quality: Quality): Promise<Record<string, unknown>> {
+    if (!/^\\d+$/.test(trackId)) return { stage: 'track_id', error: 'invalid_numeric_track_id' };
+    const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
+    let resolved: unknown;
+    try {
+      resolved = await this.request({ type: 'url', id: trackId, br }, true);
+    } catch (error) {
+      return { stage: 'api_resolution', error: error instanceof Error ? error.message : String(error) };
+    }
+    const audioUrl = isRecord(resolved) ? stringValue(resolved.url) : undefined;
+    if (!audioUrl) return { stage: 'api_resolution', response: resolved ?? null, error: 'api_did_not_return_audio_url' };
+    let parsed: URL;
+    try { parsed = new URL(audioUrl); } catch { return { stage: 'audio_probe', error: 'invalid_audio_url' }; }
+    if (parsed.protocol !== 'https:') return { stage: 'audio_probe', error: 'non_https_audio_url', protocol: parsed.protocol };
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    try {
+      const response = await fetch(parsed, {
+        headers: { Range: 'bytes=0-3', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
+        redirect: 'follow',
+        signal: controller.signal,
+      });
+      const reader = response.body?.getReader();
+      let bytes = new Uint8Array();
+      if (reader) {
+        try {
+          const part = await reader.read();
+          if (part.value) bytes = part.value.slice(0, 4);
+        } finally { await reader.cancel().catch(() => undefined); }
+      }
+      return {
+        stage: 'audio_probe',
+        api: 'ok',
+        audioHost: parsed.hostname,
+        httpStatus: response.status,
+        contentType: response.headers.get('content-type'),
+        contentLength: response.headers.get('content-length'),
+        contentRange: response.headers.get('content-range'),
+        acceptRanges: response.headers.get('accept-ranges'),
+        bytesHex: Array.from(bytes, value => value.toString(16).padStart(2, '0')).join(' '),
+        signature: bytes.length >= 4 && bytes[0] === 0x66 && bytes[1] === 0x4c && bytes[2] === 0x61 && bytes[3] === 0x43 ? 'flac'
+          : bytes.length >= 3 && bytes[0] === 0x49 && bytes[1] === 0x44 && bytes[2] === 0x33 ? 'mp3-id3'
+          : bytes.length >= 2 && bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0 ? 'mp3-frame'
+          : 'unknown',
+      };
+    } catch (error) {
+      return { stage: 'audio_probe', api: 'ok', audioHost: parsed.hostname, error: error instanceof Error ? error.message : String(error) };
+    } finally { clearTimeout(timeout); }
+  }
+
   async getStream(trackId: string, quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!/^\d+$/.test(trackId)) return null;
     const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
