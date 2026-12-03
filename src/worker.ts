@@ -5,6 +5,7 @@ import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
+import { NeteaseProvider } from "./providers/netease.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
@@ -79,6 +80,19 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         throw error;
       }
     });
+
+    if (provider instanceof NeteaseProvider) {
+      get(new RegExp("^" + prefix + "/debug/stream/([^/]+)$"), async (params, [rawId]) => {
+        const id = decodeURIComponent(rawId ?? "");
+        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
+        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        if (!upstreamId)
+          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_stream_id" });
+        const quality = parseQuality(params.get("quality") ?? undefined);
+        return json(await provider.diagnoseStream(upstreamId, quality), 200, { "Cache-Control": "no-store" });
+      });
+    }
 
     get(new RegExp("^" + prefix + "/stream/([^/]+)$"), async (params, [rawId], request) => {
       const quality = parseQuality(params.get("quality") ?? undefined);
