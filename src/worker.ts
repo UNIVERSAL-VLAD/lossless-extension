@@ -198,7 +198,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       });
     }
 
-    if (provider instanceof MonochromeProvider) {
+    if (provider instanceof MonochromeProvider) {\n      // Audio responses must never be cached: Echo requests multiple independent byte ranges.
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
