@@ -1,19 +1,14 @@
 import type { Config } from '../config.js';
 import type { QobuzProvider } from '../types.js';
-import { StubQobuzProvider } from './stub.js';
-import { HttpQobuzProvider } from './http.js';
 import { QobuzDlProvider } from './qobuzdl.js';
 import { LastBabeProvider } from './lastbabe.js';
 import { MonochromeProvider } from './monochrome.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { InstableProvider } from './instable.js';
-import { PublicFallbackProvider } from './public-fallback.js';
 export type IsolatedSource='qobuzdl'|'lastbabe'|'monochrome'|'deezer'|'eljohnzc'|'instable';
 export function createProvider(config:Config):QobuzProvider{
- if(config.provider==='qobuzdl')return new QobuzDlProvider(config);
- if(config.provider==='multi')return new PublicFallbackProvider(config);
- if(config.provider==='http')return new HttpQobuzProvider(config);
- return new StubQobuzProvider();
+ // The normal addon route intentionally uses only the known-working Monochrome provider.
+ return new MonochromeProvider(config);
 }
 export function createSourceProvider(config:Config,source:IsolatedSource):QobuzProvider{
  if(source==='qobuzdl')return new QobuzDlProvider({...config,apiBaseUrl:config.apiBaseUrl??'https://qobuz-dll.foreyou.workers.dev'});
