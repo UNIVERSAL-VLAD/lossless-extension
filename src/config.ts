@@ -27,6 +27,6 @@ export function loadConfig(env: Environment = process.env): Config {
     idSecret: env.QOBUZ_ID_SECRET ?? "qobuz-EchoMusic-id-secret-v1",
     provider: "monochrome",
     monochromeBaseUrl: env.MONOCHROME_BASE_URL ?? "https://tracks.monochrome.st",
-    neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://musicapi.qijieya.cn/meting/",
+    neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://meting.naihee.com/api",
   };
 }
