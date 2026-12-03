@@ -56,64 +56,7 @@ function registerAddon(
   manifest: { id: string; name: string; version: string },
 ): void {
   // Opening /g directly should show the NetEase addon manifest.
-  get(new RegExp(`^${prefix}/?import {
-  createServer,
-  type IncomingMessage,
-  type ServerResponse,
-} from "node:http";
-import { loadConfig } from "./config.js";
-import { homePage } from "./home.js";
-import { TtlCache } from "./cache.js";
-import { AppError, badRequest, notFound } from "./errors.js";
-import {
-  normalizeTrack,
-  streamResponse,
-  upstreamIdFromPublicId,
-} from "./normalize.js";
-import { createProvider, createSourceProvider } from "./providers/index.js";
-import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
-
-type Handler = (
-  query: URLSearchParams,
-  params: string[],
-  send: Send,
-) => Promise<void>;
-type Send = (
-  status: number,
-  body: unknown,
-  headers?: Record<string, string>,
-) => void;
-interface Route {
-  method: "GET";
-  pattern: RegExp;
-  handler: Handler;
-}
-
-const config = loadConfig();
-const routes: Route[] = [];
-const get = (pattern: RegExp, handler: Handler): void => {
-  routes.push({ method: "GET", pattern, handler });
-};
-
-const manifests = {
-  root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
-  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
-} as const;
-
-get(/^\/$/, async (_q, _p, send) =>
-  send(200, homePage, { "Content-Type": "text/html; charset=utf-8" }),
-);
-get(/^\/health$/, async (_q, _p, send) => send(200, { ok: true }));
-
-registerAddon("", createProvider(config), manifests.root);
-registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
-
-function registerAddon(
-  prefix: string,
-  provider: QobuzProvider,
-  manifest: { id: string; name: string; version: string },
-): void {
-), async (_q, _p, send) =>
+  get(new RegExp("^" + prefix + "/?$"), async (_q, _p, send) =>
     send(200, {
       ...manifest,
       resources: ["search", "stream"],
