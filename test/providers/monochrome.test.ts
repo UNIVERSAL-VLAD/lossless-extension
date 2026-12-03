@@ -10,7 +10,7 @@ test('the normal addon defaults to Monochrome', () => {
   assert.ok(createProvider(config) instanceof MonochromeProvider);
 });
 
-test('legacy multi configuration still routes the normal addon to Monochrome', () => {
+test('legacy provider environment values cannot change the normal Monochrome provider', () => {
   const config = loadConfig({ QOBUZ_PROVIDER: 'multi' });
   assert.ok(createProvider(config) instanceof MonochromeProvider);
 });

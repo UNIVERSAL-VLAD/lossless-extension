@@ -48,3 +48,18 @@ test("Monochrome stream uses the Worker FLAC proxy and preserves byte ranges", a
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("NetEase route root and manifest are available while removed providers stay unavailable", async () => {
+  const root = await worker.fetch(new Request("https://addon.example/g"), {});
+  assert.equal(root.status, 200);
+  const manifest = await root.json() as { id: string; name: string };
+  assert.equal(manifest.id, "com.EchoMusic.qobuz.netease");
+  assert.equal(manifest.name, "NetEase Lossless Test");
+
+  const rootSlash = await worker.fetch(new Request("https://addon.example/g/"), {});
+  assert.equal(rootSlash.status, 200);
+
+  const oldRoute = await worker.fetch(new Request("https://addon.example/a/manifest.json"), {});
+  assert.equal(oldRoute.status, 404);
+});

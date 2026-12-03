@@ -1,6 +1,16 @@
-Zoho Catalyst AppSail
-Startup command : node dist/server.js
-Env variables   : PORT=9000  (Catalyst ka default listen port)
-                  NODE_ENV=production
-                  QOBUZ_ID_SECRET=<koi lamba random secret>
-Koi npm install / build ki zaroorat nahi: dist/ already bana hua hai aur koi dependency nahi hai.
+Cloudflare Workers (recommended)
+- Worker entry point: src/worker.ts
+- Deploy with: npm ci && npm run deploy:worker
+- Configure QOBUZ_ID_SECRET as a Worker secret.
+- Optional: set MONOCHROME_BASE_URL and NETEASE_METING_BASE_URL.
+
+Routes:
+- / : main Echo Music addon (Monochrome)
+- /manifest.json : main addon manifest
+- /g or /g/ : isolated NetEase test manifest
+- /g/manifest.json : NetEase manifest
+- /g/search?q=... : NetEase search
+- /g/stream/<id> : NetEase stream resolution
+- /health : health check
+
+For the legacy Node/Vercel entry point, run npm ci && npm run build before starting dist/server.js.
