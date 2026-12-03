@@ -2,7 +2,7 @@
   "name": "lossless-extension",
   "version": "1.0.0",
   "private": true,
-  "description": "Self-hosted lossless FLAC audio addon for Echo Music with multi-provider streaming support.",
+  "description": "Monochrome lossless music addon with an isolated NetEase test route.",
   "type": "module",
   "repository": {
     "type": "git",
