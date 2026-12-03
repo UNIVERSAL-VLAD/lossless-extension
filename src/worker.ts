@@ -105,16 +105,98 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
-        if (provider instanceof MonochromeProvider) {
+        if (provider instanceof MonochromeProvider || provider instanceof NeteaseProvider) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           audioUrl.searchParams.set("quality", quality.toLowerCase());
-          return json({ ...rendition, url: audioUrl.toString() });
+          return json({ ...rendition, url: audioUrl.toString() }, 200, {
+            "Cache-Control": "no-store, no-cache, must-revalidate",
+            "Pragma": "no-cache",
+            "Expires": "0",
+          });
         }
         return json(rendition);
       } catch {
         throw new AppError(502, "Provider returned a stream that cannot be played", true, "STREAM_RENDITION_INVALID", { stage: "stream_validation" });
       }
     });
+
+    if (provider instanceof NeteaseProvider) {
+      get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
+        const id = decodeURIComponent(rawId ?? "");
+        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "netease_audio_id" });
+        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        if (!upstreamId)
+          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "netease_audio_id" });
+
+        const quality = parseQuality(params.get("quality") ?? undefined);
+        const stream = await provider.getStream(upstreamId, quality, "auto");
+        if (!stream) throw notFound("track not available");
+        const sourceUrl = new URL(stream.url);
+        const host = sourceUrl.hostname.toLowerCase();
+        if (sourceUrl.protocol !== "https:" || !(host === "music.126.net" || host.endsWith(".music.126.net")))
+          throw new AppError(502, "NetEase returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "netease_audio_proxy" });
+
+        const headers = new Headers({
+          "Accept": "audio/*, application/octet-stream;q=0.9, */*;q=0.1",
+          "Accept-Encoding": "identity",
+        });
+        for (const name of ["Range", "If-Range"])
+          if (request.headers.has(name)) headers.set(name, request.headers.get(name)!);
+
+        let upstreamResponse: Response | undefined;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          upstreamResponse = await fetch(sourceUrl, {
+            method: request.method,
+            headers,
+            redirect: "follow",
+          });
+          if (upstreamResponse.status < 500 && upstreamResponse.status !== 429) break;
+          await upstreamResponse.body?.cancel().catch(() => undefined);
+          if (attempt === 0) {
+            const refreshed = await provider.getStream(upstreamId, quality, "auto");
+            if (!refreshed) throw notFound("track not available");
+            const refreshedUrl = new URL(refreshed.url);
+            const refreshedHost = refreshedUrl.hostname.toLowerCase();
+            if (refreshedUrl.protocol !== "https:" || !(refreshedHost === "music.126.net" || refreshedHost.endsWith(".music.126.net")))
+              throw new AppError(502, "NetEase returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "netease_audio_proxy" });
+            upstreamResponse = await fetch(refreshedUrl, {
+              method: request.method,
+              headers,
+              redirect: "follow",
+            });
+            break;
+          }
+        }
+        if (!upstreamResponse) throw new AppError(502, "NetEase audio request failed", true, "AUDIO_UPSTREAM_FAILED", { stage: "netease_audio_proxy" });
+        if (!upstreamResponse.ok && upstreamResponse.status !== 206 && upstreamResponse.status !== 416) {
+          await upstreamResponse.body?.cancel().catch(() => undefined);
+          throw new AppError(502, "NetEase audio request failed", true, "AUDIO_UPSTREAM_FAILED", {
+            stage: "netease_audio_proxy", upstreamStatus: upstreamResponse.status,
+          });
+        }
+
+        const responseHeaders = new Headers({
+          "Content-Type": upstreamResponse.headers.get("Content-Type") ?? (stream.codec === "flac" ? "audio/flac" : "audio/mpeg"),
+          "X-Content-Type-Options": "nosniff",
+          "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
+          "Access-Control-Allow-Origin": "*",
+          "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
+          "Content-Disposition": "inline",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          "Pragma": "no-cache",
+          "Expires": "0",
+          "Vary": "Range",
+        });
+        for (const name of ["Content-Length", "Content-Range", "ETag", "Last-Modified"])
+          if (upstreamResponse.headers.has(name))
+            responseHeaders.set(name, upstreamResponse.headers.get(name)!);
+        return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
+          status: upstreamResponse.status,
+          headers: responseHeaders,
+        });
+      });
+    }
 
     if (provider instanceof MonochromeProvider) {
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
