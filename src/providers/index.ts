@@ -11,9 +11,10 @@ import { PublicFallbackProvider } from './public-fallback.js';
 export type IsolatedSource='qobuzdl'|'lastbabe'|'monochrome'|'deezer'|'eljohnzc'|'instable';
 export function createProvider(config:Config):QobuzProvider{
  if(config.provider==='qobuzdl')return new QobuzDlProvider(config);
- if(config.provider==='multi')return new PublicFallbackProvider(config);
  if(config.provider==='http')return new HttpQobuzProvider(config);
- return new StubQobuzProvider();
+ if(config.provider==='stub')return new StubQobuzProvider();
+ // "multi" is retained as a legacy setting, but the normal addon now uses Monochrome only.
+ return new MonochromeProvider(config);
 }
 export function createSourceProvider(config:Config,source:IsolatedSource):QobuzProvider{
  if(source==='qobuzdl')return new QobuzDlProvider({...config,apiBaseUrl:config.apiBaseUrl??'https://qobuz-dll.foreyou.workers.dev'});
