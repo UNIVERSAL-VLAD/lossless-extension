@@ -39,36 +39,7 @@ const get = (pattern: RegExp, handler: Handler): void => {
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
-  qobuzdl: {
-    id: "com.EchoMusic.qobuz.qobuzdl",
-    name: "Qobuz-DL",
-    version: "1.0.0",
-  },
-  lastbabe: {
-    id: "com.EchoMusic.qobuz.lastbabe",
-    name: "LastBabe",
-    version: "1.0.0",
-  },
-  monochrome: {
-    id: "com.EchoMusic.qobuz.monochrome",
-    name: "Monochrome Lossless",
-    version: "1.0.0",
-  },
-  deezer: {
-    id: "com.EchoMusic.qobuz.deezer",
-    name: "Deezer Fallback",
-    version: "1.0.0",
-  },
-  eljohnzc: {
-    id: "com.EchoMusic.qobuz.eljohnzc",
-    name: "Eljohnzc Lossless",
-    version: "1.0.0",
-  },
-  instable: {
-    id: "com.EchoMusic.qobuz.instable",
-    name: "Instable Lossless",
-    version: "1.0.0",
-  },
+  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
 } as const;
 
 get(/^\/$/, async (_q, _p, send) =>
@@ -77,34 +48,86 @@ get(/^\/$/, async (_q, _p, send) =>
 get(/^\/health$/, async (_q, _p, send) => send(200, { ok: true }));
 
 registerAddon("", createProvider(config), manifests.root);
-registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
-registerAddon(
-  "/b",
-  createSourceProvider(config, "lastbabe"),
-  manifests.lastbabe,
-);
-registerAddon(
-  "/c",
-  createSourceProvider(config, "monochrome"),
-  manifests.monochrome,
-);
-registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
-registerAddon(
-  "/e",
-  createSourceProvider(config, "eljohnzc"),
-  manifests.eljohnzc,
-);
-registerAddon(
-  "/f",
-  createSourceProvider(config, "instable"),
-  manifests.instable,
-);
+registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
 
 function registerAddon(
   prefix: string,
   provider: QobuzProvider,
   manifest: { id: string; name: string; version: string },
 ): void {
+  // Opening /g directly should show the NetEase addon manifest.
+  get(new RegExp(`^${prefix}/?import {
+  createServer,
+  type IncomingMessage,
+  type ServerResponse,
+} from "node:http";
+import { loadConfig } from "./config.js";
+import { homePage } from "./home.js";
+import { TtlCache } from "./cache.js";
+import { AppError, badRequest, notFound } from "./errors.js";
+import {
+  normalizeTrack,
+  streamResponse,
+  upstreamIdFromPublicId,
+} from "./normalize.js";
+import { createProvider, createSourceProvider } from "./providers/index.js";
+import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
+
+type Handler = (
+  query: URLSearchParams,
+  params: string[],
+  send: Send,
+) => Promise<void>;
+type Send = (
+  status: number,
+  body: unknown,
+  headers?: Record<string, string>,
+) => void;
+interface Route {
+  method: "GET";
+  pattern: RegExp;
+  handler: Handler;
+}
+
+const config = loadConfig();
+const routes: Route[] = [];
+const get = (pattern: RegExp, handler: Handler): void => {
+  routes.push({ method: "GET", pattern, handler });
+};
+
+const manifests = {
+  root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
+  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
+} as const;
+
+get(/^\/$/, async (_q, _p, send) =>
+  send(200, homePage, { "Content-Type": "text/html; charset=utf-8" }),
+);
+get(/^\/health$/, async (_q, _p, send) => send(200, { ok: true }));
+
+registerAddon("", createProvider(config), manifests.root);
+registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+
+function registerAddon(
+  prefix: string,
+  provider: QobuzProvider,
+  manifest: { id: string; name: string; version: string },
+): void {
+), async (_q, _p, send) =>
+    send(200, {
+      ...manifest,
+      resources: ["search", "stream"],
+      allowDownloads: 0,
+      settings: [{
+        key: "quality", type: "select", default: "lossless",
+        options: [
+          { label: "Lossless", value: "lossless" },
+          { label: "High", value: "high" },
+          { label: "Low", value: "low" },
+        ],
+      }],
+    }, { "Cache-Control": "public, max-age=3600, s-maxage=86400" }),
+  );
   const searchCache = new TtlCache<PublicTrack[]>(config.cacheTtlMs);
 
   get(new RegExp(`^${prefix}/manifest\\.json$`), async (_q, _p, send) =>
