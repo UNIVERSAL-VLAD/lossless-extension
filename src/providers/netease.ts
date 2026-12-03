@@ -44,7 +44,7 @@ export class NeteaseProvider implements QobuzProvider {
     const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
     try {
       const apiResponse = await fetch(apiUrl, {
-        headers: { accept: 'application/json, text/plain, audio/*, */*', range: 'bytes=0-3', 'user-agent': 'Mozilla/5.0 EchoMusic Lossless Addon' },
+        headers: { accept: 'application/json, text/plain, audio/*, */*', 'user-agent': 'Mozilla/5.0 EchoMusic Lossless Addon' },
         redirect: 'manual',
         signal: controller.signal,
       });
