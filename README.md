@@ -26,6 +26,8 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
+NetEase uses the Naihee Meting-compatible API by default (`https://meting.naihee.com/api`). The endpoint can be overridden with `NETEASE_METING_BASE_URL`. CloudChewie was tested but returns only 30-second previews for playback, so it is not used as an audio fallback.
+
 Monochrome remains unchanged on the main route. NetEase is isolated and is not an automatic fallback.
 
 ## Development and tests
