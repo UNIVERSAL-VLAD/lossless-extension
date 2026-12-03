@@ -7,13 +7,9 @@ import { LastBabeProvider } from './lastbabe.js';
 import { MonochromeProvider } from './monochrome.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { InstableProvider } from './instable.js';
-import { PublicFallbackProvider } from './public-fallback.js';
 export type IsolatedSource='qobuzdl'|'lastbabe'|'monochrome'|'deezer'|'eljohnzc'|'instable';
 export function createProvider(config:Config):QobuzProvider{
- if(config.provider==='qobuzdl')return new QobuzDlProvider(config);
- if(config.provider==='http')return new HttpQobuzProvider(config);
- if(config.provider==='stub')return new StubQobuzProvider();
- // "multi" is retained as a legacy setting, but the normal addon now uses Monochrome only.
+ // The normal addon route intentionally uses only the known-working Monochrome provider.
  return new MonochromeProvider(config);
 }
 export function createSourceProvider(config:Config,source:IsolatedSource):QobuzProvider{
