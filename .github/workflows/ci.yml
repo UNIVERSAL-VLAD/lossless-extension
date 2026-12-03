@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, cloudflare-workers]
+    branches: [main, cloudflare-workers, monochrome-stability]
   pull_request:
     branches: [main, dev]
 

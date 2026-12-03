@@ -125,3 +125,46 @@ test("NetEase stream uses a no-store Worker proxy and preserves byte ranges", as
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Monochrome audio disables caching, forwards If-Range, retries transient errors, and preserves 416", async () => {
+  const originalFetch = globalThis.fetch;
+  const id = normalizeTrack({ upstreamId: "987654321", title: "Monochrome stability test" }).id;
+  let attempts = 0;
+  let receivedRange: string | null = null;
+  let receivedIfRange: string | null = null;
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    attempts += 1;
+    const headers = new Headers(init?.headers);
+    receivedRange = headers.get("Range");
+    receivedIfRange = headers.get("If-Range");
+    if (attempts === 1) return new Response("temporary error", { status: 503 });
+    return new Response(null, {
+      status: 416,
+      headers: { "Content-Range": "bytes */1000", "Accept-Ranges": "bytes" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const streamResponse = await worker.fetch(
+      new Request(`https://addon.example/stream/${encodeURIComponent(id)}?quality=lossless`),
+      {},
+    );
+    const stream = await streamResponse.json() as { url: string };
+    const response = await worker.fetch(
+      new Request(stream.url, { headers: { Range: "bytes=1000-", "If-Range": '"etag-1"' } }),
+      {},
+    );
+
+    assert.equal(response.status, 416);
+    assert.equal(response.headers.get("Content-Range"), "bytes */1000");
+    assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
+    assert.equal(response.headers.get("Pragma"), "no-cache");
+    assert.equal(receivedRange, "bytes=1000-");
+    assert.equal(receivedIfRange, '"etag-1"');
+    assert.equal(attempts, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

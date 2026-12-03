@@ -199,6 +199,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
 
     if (provider instanceof MonochromeProvider) {
+      // Audio responses must never be cached: Echo requests multiple independent byte ranges.
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
@@ -215,21 +216,59 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
           throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
-        const headers = new Headers();
-        const range = request.headers.get("Range");
-        if (range) headers.set("Range", range);
-        const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
-        if (!upstreamResponse.ok && upstreamResponse.status !== 206)
-          return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
+        const headers = new Headers({
+          "Accept": "audio/flac, audio/*;q=0.9, application/octet-stream;q=0.8, */*;q=0.1",
+          "Accept-Encoding": "identity",
+        });
+        for (const name of ["Range", "If-Range"]) {
+          const value = request.headers.get(name);
+          if (value) headers.set(name, value);
+        }
+
+        let upstreamResponse: Response | undefined;
+        let lastError: unknown;
+        for (let attempt = 0; attempt < 2; attempt += 1) {
+          try {
+            upstreamResponse = await fetch(sourceUrl, {
+              method: request.method,
+              headers,
+              redirect: "follow",
+            });
+            if (upstreamResponse.status < 500 && upstreamResponse.status !== 429) break;
+            await upstreamResponse.body?.cancel().catch(() => undefined);
+            if (attempt === 1) break;
+          } catch (error) {
+            lastError = error;
+            if (attempt === 1) break;
+          }
+          await new Promise(resolve => setTimeout(resolve, 200));
+        }
+
+        if (!upstreamResponse) {
+          throw new AppError(502, "Monochrome audio request failed", true, "AUDIO_UPSTREAM_FAILED", {
+            stage: "audio_proxy", cause: lastError instanceof Error ? lastError.message : "network_error",
+          });
+        }
+        if (!upstreamResponse.ok && upstreamResponse.status !== 206 && upstreamResponse.status !== 416) {
+          await upstreamResponse.body?.cancel().catch(() => undefined);
+          throw new AppError(502, "Monochrome audio request failed", true, "AUDIO_UPSTREAM_FAILED", {
+            stage: "audio_proxy", upstreamStatus: upstreamResponse.status,
+          });
+        }
 
         const responseHeaders = new Headers({
-          "Content-Type": "audio/flac",
+          "Content-Type": /^audio\//i.test(upstreamResponse.headers.get("Content-Type") ?? "")
+            ? upstreamResponse.headers.get("Content-Type")!
+            : "audio/flac",
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
-          "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
+          "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range, ETag, Last-Modified",
           "Content-Disposition": "inline",
-          "Cache-Control": "public, max-age=300",
+          "Cache-Control": "no-store, no-cache, must-revalidate",
+          "Pragma": "no-cache",
+          "Expires": "0",
+          "Vary": "Range",
         });
         for (const name of ["Content-Length", "Content-Range", "ETag", "Last-Modified"])
           if (upstreamResponse.headers.has(name))
