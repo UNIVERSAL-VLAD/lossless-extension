@@ -36,7 +36,7 @@ export class NeteaseProvider implements QobuzProvider {
   }
 
   async diagnoseStream(trackId: string, quality: Quality): Promise<Record<string, unknown>> {
-    if (!/^\\d+$/.test(trackId)) return { stage: 'track_id', error: 'invalid_numeric_track_id' };
+    if (!/^\d+$/.test(trackId)) return { stage: 'track_id', error: 'invalid_numeric_track_id' };
     const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
     let resolved: unknown;
     try {
