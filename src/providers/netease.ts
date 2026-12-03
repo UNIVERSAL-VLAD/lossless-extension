@@ -41,7 +41,7 @@ export class NeteaseProvider implements QobuzProvider {
     if (!/^\d+$/.test(trackId)) return null;
     const br = quality === 'LOSSLESS' ? '2000' : quality === 'HIGH' ? '320' : '128';
     const response = await this.request({ type: 'url', id: trackId, br }, true);
-    const audioUrl = response.url;
+    const audioUrl = isRecord(response) ? stringValue(response.url) : undefined;
     if (!audioUrl) return null;
 
     const detected = await this.inspectAudio(audioUrl);
@@ -63,7 +63,7 @@ export class NeteaseProvider implements QobuzProvider {
     return new URL(this.config.neteaseBaseUrl ?? 'https://api.qijieya.cn/meting/');
   }
 
-  private async request(params: Record<string, string>, allowRedirect = false): Promise<{ url?: string } | unknown> {
+  private async request(params: Record<string, string>, allowRedirect = false): Promise<unknown> {
     const url = this.baseUrl();
     for (const [key, value] of Object.entries({ server: 'netease', ...params })) url.searchParams.set(key, value);
     const controller = new AbortController();
