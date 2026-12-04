@@ -135,28 +135,20 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
         const probe = async (range: string) => {
           const controller = new AbortController();
-          const timeout = setTimeout(() => controller.abort(), 8000);
+          const startedAt = Date.now();
+          // Only wait for response headers. Never read or buffer the audio body.
+          const timeout = setTimeout(() => controller.abort(), 12000);
           try {
             const response = await fetch(sourceUrl, {
               headers: { Range: range },
               redirect: "follow",
               signal: controller.signal,
             });
-            let firstBytesHex: string | null = null;
-            if (response.body) {
-              const reader = response.body.getReader();
-              try {
-                const part = await reader.read();
-                if (part.value) firstBytesHex = Array.from(part.value.slice(0, 4))
-                  .map((byte) => byte.toString(16).padStart(2, "0")).join("");
-              } finally {
-                await reader.cancel().catch(() => undefined);
-              }
-            }
             const headers = response.headers;
-            return {
+            const result = {
               requestedRange: range,
               status: response.status,
+              elapsedMs: Date.now() - startedAt,
               finalHost: response.url ? new URL(response.url).hostname : null,
               contentType: headers.get("Content-Type"),
               contentLength: headers.get("Content-Length"),
@@ -164,13 +156,17 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               acceptRanges: headers.get("Accept-Ranges"),
               etagPresent: headers.has("ETag"),
               lastModified: headers.get("Last-Modified"),
-              firstBytesHex,
             };
+            // Do not consume the response body: diagnostics must not wait for audio bytes.
+            void response.body?.cancel().catch(() => undefined);
+            return result;
           } catch (error) {
             return {
               requestedRange: range,
+              elapsedMs: Date.now() - startedAt,
               error: error instanceof Error ? error.name : "UnknownError",
               message: error instanceof Error ? error.message : "Probe failed",
+              timedOut: controller.signal.aborted,
             };
           } finally {
             clearTimeout(timeout);
