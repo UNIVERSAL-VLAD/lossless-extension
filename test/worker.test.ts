@@ -63,3 +63,44 @@ test("NetEase route root and manifest are available while removed providers stay
   const oldRoute = await worker.fetch(new Request("https://addon.example/a/manifest.json"), {});
   assert.equal(oldRoute.status, 404);
 });
+
+
+test("Monochrome diagnostic measures sequential 256 KB and 1 MB transfers", async () => {
+  const originalFetch = globalThis.fetch;
+  const id = normalizeTrack({ upstreamId: "987654321", title: "Diagnostic transfer test" }).id;
+  const receivedRanges: string[] = [];
+
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    receivedRanges.push(new Headers(init?.headers).get("Range") ?? "");
+    const range = receivedRanges.at(-1);
+    const length = range === "bytes=0-262143" ? 256 * 1024 : 1024 * 1024;
+    return new Response(new Uint8Array(length), {
+      status: 206,
+      headers: {
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(length),
+        "Content-Range": `bytes 0-${length - 1}/2000000`,
+        "Accept-Ranges": "bytes",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request(`https://addon.example/debug/monochrome/${encodeURIComponent(id)}`),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { ok: boolean; probes: Array<{ status: number; targetBytes: number; bytesReceived: number }> };
+    assert.equal(body.ok, true);
+    assert.deepEqual(receivedRanges, ["bytes=0-262143", "bytes=0-1048575"]);
+    assert.equal(body.probes[0]?.status, 206);
+    assert.equal(body.probes[0]?.targetBytes, 256 * 1024);
+    assert.equal(body.probes[0]?.bytesReceived, 256 * 1024);
+    assert.equal(body.probes[1]?.status, 206);
+    assert.equal(body.probes[1]?.targetBytes, 1024 * 1024);
+    assert.equal(body.probes[1]?.bytesReceived, 1024 * 1024);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

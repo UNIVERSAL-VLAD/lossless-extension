@@ -133,11 +133,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
           throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "debug_audio_probe" });
 
-        const probe = async (range: string) => {
+        const probe = async (range: string, targetBytes: number) => {
           const controller = new AbortController();
           const startedAt = Date.now();
-          // Only wait for response headers. Never read or buffer the audio body.
-          const timeout = setTimeout(() => controller.abort(), 12000);
+          let firstByteMs: number | null = null;
+          let bytesReceived = 0;
+          const timeout = setTimeout(() => controller.abort(), 20000);
           try {
             const response = await fetch(sourceUrl, {
               headers: { Range: range },
@@ -145,25 +146,47 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               signal: controller.signal,
             });
             const headers = response.headers;
-            const result = {
+            const headersElapsedMs = Date.now() - startedAt;
+            if (response.body) {
+              const reader = response.body.getReader();
+              try {
+                while (bytesReceived < targetBytes) {
+                  const part = await reader.read();
+                  if (part.done) break;
+                  if (firstByteMs === null) firstByteMs = Date.now() - startedAt;
+                  bytesReceived += part.value.byteLength;
+                }
+              } finally {
+                await reader.cancel().catch(() => undefined);
+              }
+            }
+            return {
               requestedRange: range,
+              targetBytes,
               status: response.status,
+              headersElapsedMs,
+              firstByteMs,
               elapsedMs: Date.now() - startedAt,
+              bytesReceived,
+              bytesPerSecond: bytesReceived > 0
+                ? Math.round(bytesReceived / Math.max((Date.now() - startedAt) / 1000, 0.001))
+                : 0,
               finalHost: response.url ? new URL(response.url).hostname : null,
               contentType: headers.get("Content-Type"),
               contentLength: headers.get("Content-Length"),
               contentRange: headers.get("Content-Range"),
               acceptRanges: headers.get("Accept-Ranges"),
-              etagPresent: headers.has("ETag"),
-              lastModified: headers.get("Last-Modified"),
             };
-            // Do not consume the response body: diagnostics must not wait for audio bytes.
-            void response.body?.cancel().catch(() => undefined);
-            return result;
           } catch (error) {
             return {
               requestedRange: range,
+              targetBytes,
+              status: null,
+              headersElapsedMs: null,
+              firstByteMs,
               elapsedMs: Date.now() - startedAt,
+              bytesReceived,
+              bytesPerSecond: 0,
               error: error instanceof Error ? error.name : "UnknownError",
               message: error instanceof Error ? error.message : "Probe failed",
               timedOut: controller.signal.aborted,
@@ -173,10 +196,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           }
         };
 
-        const probes = await Promise.all([
-          probe("bytes=0-3"),
-          probe("bytes=65536-65539"),
-        ]);
+        // Run sequentially to reduce the chance of triggering upstream rate limits.
+        const smallProbe = await probe("bytes=0-262143", 256 * 1024);
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const largeProbe = await probe("bytes=0-1048575", 1024 * 1024);
+        const probes = [smallProbe, largeProbe];
         return json({ ok: true, probes }, 200, { "Cache-Control": "no-store" });
       });
 
