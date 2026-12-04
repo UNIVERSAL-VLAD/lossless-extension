@@ -117,6 +117,73 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     });
 
     if (provider instanceof MonochromeProvider) {
+      // Read-only diagnostic: probe two tiny byte ranges and never expose the signed upstream URL.
+      get(new RegExp("^" + prefix + "/debug/monochrome/([^/]+)$"), async (_params, [rawId]) => {
+        const id = decodeURIComponent(rawId ?? "");
+        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_audio_id" });
+        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        if (!upstreamId)
+          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_audio_id" });
+
+        const stream = await provider.getStream(upstreamId, "LOSSLESS", "auto");
+        if (!stream) throw notFound("track not available");
+        const sourceUrl = new URL(stream.url);
+        const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
+        if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
+          throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "debug_audio_probe" });
+
+        const probe = async (range: string) => {
+          const controller = new AbortController();
+          const timeout = setTimeout(() => controller.abort(), 8000);
+          try {
+            const response = await fetch(sourceUrl, {
+              headers: { Range: range },
+              redirect: "follow",
+              signal: controller.signal,
+            });
+            let firstBytesHex: string | null = null;
+            if (response.body) {
+              const reader = response.body.getReader();
+              try {
+                const part = await reader.read();
+                if (part.value) firstBytesHex = Array.from(part.value.slice(0, 4))
+                  .map((byte) => byte.toString(16).padStart(2, "0")).join("");
+              } finally {
+                await reader.cancel().catch(() => undefined);
+              }
+            }
+            const headers = response.headers;
+            return {
+              requestedRange: range,
+              status: response.status,
+              finalHost: response.url ? new URL(response.url).hostname : null,
+              contentType: headers.get("Content-Type"),
+              contentLength: headers.get("Content-Length"),
+              contentRange: headers.get("Content-Range"),
+              acceptRanges: headers.get("Accept-Ranges"),
+              etagPresent: headers.has("ETag"),
+              lastModified: headers.get("Last-Modified"),
+              firstBytesHex,
+            };
+          } catch (error) {
+            return {
+              requestedRange: range,
+              error: error instanceof Error ? error.name : "UnknownError",
+              message: error instanceof Error ? error.message : "Probe failed",
+            };
+          } finally {
+            clearTimeout(timeout);
+          }
+        };
+
+        const probes = await Promise.all([
+          probe("bytes=0-3"),
+          probe("bytes=65536-65539"),
+        ]);
+        return json({ ok: true, probes }, 200, { "Cache-Control": "no-store" });
+      });
+
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
