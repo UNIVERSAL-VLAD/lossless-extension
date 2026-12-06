@@ -189,3 +189,11 @@ test("NetEase stream diagnostics accept raw numeric track IDs", async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+test("unprefixed addon manifest remains available with the NetEase-primary provider", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/manifest.json"), {});
+  assert.equal(response.status, 200);
+  const manifest = await response.json() as { id: string; name: string };
+  assert.equal(manifest.id, "com.echomusic.lossless");
+  assert.equal(manifest.name, "Lossless");
+});
