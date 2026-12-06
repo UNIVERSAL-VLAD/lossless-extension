@@ -106,7 +106,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const id = decodeURIComponent(rawId ?? "");
         // Accept raw numeric NetEase IDs for direct diagnostics, while preserving
         // signature validation for the public IDs returned by the search endpoint.
-        const isNumericNetEaseId = /^\\d{1,20}$/.test(id);
+        const isNumericNetEaseId = /^\d{1,20}$/.test(id);
         if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
         const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id, config.idSecret);
