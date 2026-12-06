@@ -30,7 +30,7 @@ export class NeteaseProvider implements QobuzProvider {
         artist,
         album,
         duration,
-        artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : undefined,
+        artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : this.coverUrl(id),
       }];
     });
   }
@@ -129,6 +129,13 @@ export class NeteaseProvider implements QobuzProvider {
       encrypted: false,
       quality: detected.codec === 'flac' ? 'LOSSLESS' : quality,
     };
+  }
+
+  private coverUrl(trackId: string): string {
+    const url = this.baseUrl();
+    for (const [key, value] of Object.entries({ server: "netease", type: "pic", id: trackId, cover: "500" }))
+      url.searchParams.set(key, value);
+    return url.toString();
   }
 
   private baseUrl(): URL {

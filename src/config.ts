@@ -40,7 +40,7 @@ export function loadConfig(env: Environment = process.env): Config {
     eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ?? "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
     instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
     qobuzMirrorBaseUrl: env.QOBUZ_MIRROR_BASE_URL ?? "https://soundfean-musics.onrender.com/a",
-    neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://meting.naihee.com/api",
+    neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
     jamendoClientId: env.JAMENDO_CLIENT_ID,
   };
 }
