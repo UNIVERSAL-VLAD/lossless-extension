@@ -52,12 +52,12 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
       if ((parsed.source !== 'netease' && parsed.source !== 'monochrome') || typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title || (parsed.artist !== undefined && typeof parsed.artist !== 'string')) return null;
-      if (parsed.source === 'netease' && !/^\\d+$/.test(parsed.id)) return null;
+      if (parsed.source === 'netease' && !/^\d+$/.test(parsed.id)) return null;
       return parsed as { source: 'netease' | 'monochrome'; id: string; title: string; artist?: string };
     } catch { return null; }
   }
 }
 
 function normalize(value: string): string {
-  return value.normalize('NFKD').replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
 }
