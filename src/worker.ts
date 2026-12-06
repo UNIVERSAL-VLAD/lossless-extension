@@ -17,7 +17,18 @@ let cachedRoutes: Route[] | undefined;
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
-  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
+  qobuzdl: { id: "com.EchoMusic.qobuz.qobuzdl", name: "Qobuz-DL", version: "1.0.0" },
+  lastbabe: { id: "com.EchoMusic.qobuz.lastbabe", name: "LastBabe", version: "1.0.0" },
+  monochrome: { id: "com.EchoMusic.qobuz.monochrome", name: "Monochrome Lossless", version: "1.0.0" },
+  deezer: { id: "com.EchoMusic.qobuz.deezer", name: "Deezer", version: "1.0.0" },
+  eljohnzc: { id: "com.EchoMusic.qobuz.eljohnzc", name: "Eljohnzc", version: "1.0.0" },
+  instable: { id: "com.EchoMusic.qobuz.instable", name: "Instable", version: "1.0.0" },
+  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase", version: "1.0.0" },
+  arcod: { id: "com.EchoMusic.qobuz.arcod", name: "ArcoD", version: "1.0.0" },
+  soundfean: { id: "com.EchoMusic.qobuz.soundfean", name: "Soundfean", version: "1.0.0" },
+  audius: { id: "com.EchoMusic.qobuz.audius", name: "Audius Original FLAC", version: "1.0.0" },
+  archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
+  jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -247,8 +258,21 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
+  // The unprefixed addon stays Monochrome-only. Every alternative provider is
+  // exposed through its own letter route so it can be tested independently.
   registerAddon("", createProvider(config), manifests.root);
+  registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
+  registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
+  registerAddon("/c", createSourceProvider(config, "monochrome"), manifests.monochrome);
+  registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
+  registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
+  registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
   registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+  registerAddon("/h", createSourceProvider(config, "arcod"), manifests.arcod);
+  registerAddon("/i", createSourceProvider(config, "qobuzmirror"), manifests.soundfean);
+  registerAddon("/j", createSourceProvider(config, "audius"), manifests.audius);
+  registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
+  registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   return routes;
 }
 

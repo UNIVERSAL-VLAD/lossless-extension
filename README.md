@@ -45,3 +45,25 @@ npm run dev:worker
 ## Disclaimer
 
 This community-maintained addon depends on third-party upstream providers. Users are responsible for complying with applicable laws and third-party terms. No audio files are stored by this addon.
+
+
+## Isolated provider addons
+
+The default addon at `/` remains Monochrome-only. Alternative sources are exposed independently:
+
+| Route | Provider |
+|---|---|
+| `/a` | Qobuz-DL |
+| `/b` | LastBabe |
+| `/c` | Monochrome |
+| `/d` | Deezer |
+| `/e` | Eljohnzc |
+| `/f` | Instable |
+| `/g` | NetEase |
+| `/h` | ArcoD |
+| `/i` | Soundfean |
+| `/j` | Audius original FLAC |
+| `/k` | Internet Archive FLAC |
+| `/l` | Jamendo FLAC |
+
+Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.

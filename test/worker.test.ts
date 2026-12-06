@@ -50,7 +50,34 @@ test("Monochrome stream uses the Worker FLAC proxy and preserves byte ranges", a
 });
 
 
-test("NetEase route root and manifest are available while removed providers stay unavailable", async () => {
+test("all provider letter routes expose independent addon manifests", async () => {
+  const expected = [
+    ["a", "com.EchoMusic.qobuz.qobuzdl", "Qobuz-DL"],
+    ["b", "com.EchoMusic.qobuz.lastbabe", "LastBabe"],
+    ["c", "com.EchoMusic.qobuz.monochrome", "Monochrome Lossless"],
+    ["d", "com.EchoMusic.qobuz.deezer", "Deezer"],
+    ["e", "com.EchoMusic.qobuz.eljohnzc", "Eljohnzc"],
+    ["f", "com.EchoMusic.qobuz.instable", "Instable"],
+    ["g", "com.EchoMusic.qobuz.netease", "NetEase"],
+    ["h", "com.EchoMusic.qobuz.arcod", "ArcoD"],
+    ["i", "com.EchoMusic.qobuz.soundfean", "Soundfean"],
+    ["j", "com.EchoMusic.qobuz.audius", "Audius Original FLAC"],
+    ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
+    ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
+  ] as const;
+
+  for (const [letter, id, name] of expected) {
+    const root = await worker.fetch(new Request(`https://addon.example/${letter}`), {});
+    assert.equal(root.status, 200, `/${letter} root`);
+    const manifest = await root.json() as { id: string; name: string };
+    assert.equal(manifest.id, id, `/${letter} id`);
+    assert.equal(manifest.name, name, `/${letter} name`);
+    const file = await worker.fetch(new Request(`https://addon.example/${letter}/manifest.json`), {});
+    assert.equal(file.status, 200, `/${letter}/manifest.json`);
+  }
+});
+
+test("NetEase route root and manifest remain available", async () => {
   const root = await worker.fetch(new Request("https://addon.example/g"), {});
   assert.equal(root.status, 200);
   const manifest = await root.json() as { id: string; name: string };
@@ -60,7 +87,7 @@ test("NetEase route root and manifest are available while removed providers stay
   const rootSlash = await worker.fetch(new Request("https://addon.example/g/"), {});
   assert.equal(rootSlash.status, 200);
 
-  const oldRoute = await worker.fetch(new Request("https://addon.example/a/manifest.json"), {});
+  const oldRoute = await worker.fetch(new Request("https://addon.example/z/manifest.json"), {});
   assert.equal(oldRoute.status, 404);
 });
 
