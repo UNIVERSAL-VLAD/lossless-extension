@@ -143,3 +143,49 @@ test("NetEase browser page uses isolated NetEase search and stream routes", asyn
   assert.doesNotMatch(html, /xhr\('\/search\?/);
   assert.doesNotMatch(html, /xhr\('\/stream\//);
 });
+
+
+test("NetEase stream diagnostics accept raw numeric track IDs", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requestedUrls.push(url.toString());
+    if (url.hostname === "api.qijieya.cn") {
+      assert.equal(url.searchParams.get("server"), "netease");
+      assert.equal(url.searchParams.get("type"), "url");
+      assert.equal(url.searchParams.get("id"), "416892104");
+      assert.equal(url.searchParams.get("br"), "2000");
+      assert.equal(init?.redirect, "manual");
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://m701.music.126.net/test-track.flac" },
+      });
+    }
+    assert.equal(url.hostname, "m701.music.126.net");
+    assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+      status: 206,
+      headers: {
+        "Content-Type": "audio/flac",
+        "Content-Range": "bytes 0-3/4",
+        "Content-Length": "4",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/g/debug/stream/416892104?quality=LOSSLESS"),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { stage: string; signature: string; httpStatus: number };
+    assert.equal(body.stage, "audio_probe");
+    assert.equal(body.signature, "flac");
+    assert.equal(body.httpStatus, 206);
+    assert.equal(requestedUrls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

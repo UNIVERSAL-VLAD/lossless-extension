@@ -104,9 +104,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     if (provider instanceof NeteaseProvider) {
       get(new RegExp("^" + prefix + "/debug/stream/([^/]+)$"), async (params, [rawId]) => {
         const id = decodeURIComponent(rawId ?? "");
-        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        // Accept raw numeric NetEase IDs for direct diagnostics, while preserving
+        // signature validation for the public IDs returned by the search endpoint.
+        const isNumericNetEaseId = /^\\d{1,20}$/.test(id);
+        if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
-        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id, config.idSecret);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_stream_id" });
         const quality = parseQuality(params.get("quality") ?? undefined);
