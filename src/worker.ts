@@ -6,6 +6,7 @@ import { normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normal
 import { createProvider, createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
+import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
@@ -139,7 +140,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       }
     });
 
-    if (provider instanceof MonochromeProvider) {
+    if (provider instanceof MonochromeProvider || provider instanceof PrimaryFallbackProvider) {
+      if (provider instanceof MonochromeProvider && !(provider instanceof PrimaryFallbackProvider)) {
       // Read-only diagnostic: probe two tiny byte ranges and never expose the signed upstream URL.
       get(new RegExp("^" + prefix + "/debug/monochrome/([^/]+)$"), async (_params, [rawId]) => {
         const id = decodeURIComponent(rawId ?? "");
@@ -227,6 +229,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         return json({ ok: true, probes }, 200, { "Cache-Control": "no-store" });
       });
 
+      }
+
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
@@ -240,8 +244,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!stream) throw notFound("track not available");
         const sourceUrl = new URL(stream.url);
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
-        if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
-          throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
+        const isMonochromeHost = sourceUrl.hostname === configuredHost;
+        const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
+        if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn)))
+          throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
         const headers = new Headers();
         const range = request.headers.get("Range");
@@ -251,7 +257,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
 
         const responseHeaders = new Headers({
-          "Content-Type": "audio/flac",
+          "Content-Type": stream.format === "mp3" ? "audio/mpeg" : "audio/flac",
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
@@ -270,9 +276,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
-  // The unprefixed addon stays Monochrome-only. Every alternative provider is
-  // exposed through its own letter route so it can be tested independently.
-  registerAddon("", createProvider(config), manifests.root);
+  // NetEase is primary on the unprefixed addon; Monochrome is used only when NetEase cannot serve a track.
+  registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
   registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
   registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
   registerAddon("/c", createSourceProvider(config, "monochrome"), manifests.monochrome);
