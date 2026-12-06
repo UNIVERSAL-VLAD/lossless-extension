@@ -82,7 +82,7 @@ test("NetEase route root and manifest remain available", async () => {
   assert.equal(root.status, 200);
   const manifest = await root.json() as { id: string; name: string };
   assert.equal(manifest.id, "com.EchoMusic.qobuz.netease");
-  assert.equal(manifest.name, "NetEase Lossless Test");
+  assert.equal(manifest.name, "NetEase");
 
   const rootSlash = await worker.fetch(new Request("https://addon.example/g/"), {});
   assert.equal(rootSlash.status, 200);
@@ -130,4 +130,16 @@ test("Monochrome diagnostic measures sequential 256 KB and 1 MB transfers", asyn
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("NetEase browser page uses isolated NetEase search and stream routes", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/g/web"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
+  const html = await response.text();
+  assert.match(html, /xhr\('\/g\/search\?/);
+  assert.match(html, /xhr\('\/g\/stream\//);
+  assert.doesNotMatch(html, /xhr\('\/search\?/);
+  assert.doesNotMatch(html, /xhr\('\/stream\//);
 });

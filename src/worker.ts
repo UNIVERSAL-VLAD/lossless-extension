@@ -51,6 +51,15 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
 
+  // Browser interface for testing NetEase independently; /g itself remains the Echo addon manifest.
+  const neteaseWebPage = homePage
+    .replace("xhr('/search?", "xhr('/g/search?")
+    .replace("xhr('/stream/", "xhr('/g/stream/")
+    .replace("six providers racing for the best result.", "Search and stream music from NetEase.");
+  get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+
   const registerAddon = (prefix: string, provider: QobuzProvider, manifest: { id: string; name: string; version: string }) => {
     // Opening /g directly should show the NetEase addon manifest.
     get(new RegExp("^" + prefix + "/?$"), async () => json({
