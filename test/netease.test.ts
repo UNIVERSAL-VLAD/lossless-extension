@@ -28,6 +28,7 @@ test("NetEase search maps Meting results to addon tracks", async () => {
     assert.equal(tracks[0].title, "Get Lucky");
     assert.equal(tracks[0].artist, "Daft Punk");
     assert.equal(tracks[0].duration, 369);
+    assert.equal(tracks[0].artworkURL, "https://img.example/cover.jpg");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -81,4 +82,30 @@ test("NetEase does not advertise an MP3 response as lossless", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("NetEase search falls back to the Meting cover endpoint when artwork is missing", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify([{
+    id: 987654,
+    name: "Coverless Track",
+    artist: "Test Artist",
+  }]), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
+
+  try {
+    const provider = new NeteaseProvider(loadConfig({ NETEASE_METING_BASE_URL: "https://api.example/meting/" }));
+    const tracks = await provider.search("Coverless Track", "LOSSLESS", "auto");
+    assert.equal(
+      tracks[0]?.artworkURL,
+      "https://api.example/meting/?server=netease&type=pic&id=987654&cover=500",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("NetEase defaults to the same Meting API used for the verified FLAC test", () => {
+  const config = loadConfig({});
+  assert.equal(config.neteaseBaseUrl, "https://api.qijieya.cn/meting/");
 });
