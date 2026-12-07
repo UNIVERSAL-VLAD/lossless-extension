@@ -59,5 +59,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
 }
 
 export function normalizeTrackText(value: string): string {
-  return value.normalize('NFKD').replace(/\p{M}/gu, '').toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  return value.normalize('NFKC').toLowerCase().normalize('NFD')
+    .replace(/(?<=\p{Script=Latin})\p{M}/gu, '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
