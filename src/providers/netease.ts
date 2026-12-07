@@ -30,6 +30,7 @@ export class NeteaseProvider implements QobuzProvider {
         artist,
         album,
         duration,
+        isrc: stringValue(row.isrc),
         artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : this.coverUrl(id),
       }];
     });
