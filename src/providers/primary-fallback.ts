@@ -33,10 +33,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!query) return null;
     try {
       const candidates = await super.search(query, quality, atmos);
-      const wantedTitle = normalize(payload.title);
-      const wantedArtist = normalize(payload.artist ?? '');
-      const match = candidates.find(candidate => normalize(candidate.title) === wantedTitle &&
-        (!wantedArtist || normalize(candidate.artist ?? '').includes(wantedArtist) || wantedArtist.includes(normalize(candidate.artist ?? ''))));
+      const wantedTitle = normalizeTrackText(payload.title);
+      const wantedArtist = normalizeTrackText(payload.artist ?? '');
+      const match = candidates.find(candidate => normalizeTrackText(candidate.title) === wantedTitle &&
+        (!wantedArtist || normalizeTrackText(candidate.artist ?? '').includes(wantedArtist) || wantedArtist.includes(normalizeTrackText(candidate.artist ?? ''))));
       return match ? super.getStream(match.upstreamId, quality, atmos) : null;
     } catch { return null; }
   }
@@ -58,6 +58,9 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 }
 
-function normalize(value: string): string {
-  return value.normalize('NFKD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+export function normalizeTrackText(value: string): string {
+  return value.normalize('NFKC').toLowerCase().normalize('NFD')
+    .replace(/(?<=\p{Script=Latin})\p{M}/gu, '')
+    .normalize('NFC')
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
