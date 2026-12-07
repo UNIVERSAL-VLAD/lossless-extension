@@ -3,7 +3,7 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
 
-type TrackPayload = {
+export type TrackPayload = {
   source: 'netease' | 'monochrome';
   id: string;
   title: string;
@@ -91,7 +91,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 }
 
-function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTrack[]): QobuzTrack | null {
+export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTrack[]): QobuzTrack | null {
   const wantedIsrc = normalizeIsrc(wanted.isrc);
   const wantedTitle = normalizeTrackText(wanted.title);
   const wantedArtists = artistTokens(wanted.artist);
