@@ -50,78 +50,150 @@ test("Monochrome stream uses the Worker FLAC proxy and preserves byte ranges", a
 });
 
 
-test("NetEase route root and manifest are available while removed providers stay unavailable", async () => {
+test("all provider letter routes expose independent addon manifests", async () => {
+  const expected = [
+    ["a", "com.EchoMusic.qobuz.qobuzdl", "Qobuz-DL"],
+    ["b", "com.EchoMusic.qobuz.lastbabe", "LastBabe"],
+    ["c", "com.EchoMusic.qobuz.monochrome", "Monochrome Lossless"],
+    ["d", "com.EchoMusic.qobuz.deezer", "Deezer"],
+    ["e", "com.EchoMusic.qobuz.eljohnzc", "Eljohnzc"],
+    ["f", "com.EchoMusic.qobuz.instable", "Instable"],
+    ["g", "com.EchoMusic.qobuz.netease", "NetEase"],
+    ["h", "com.EchoMusic.qobuz.arcod", "ArcoD"],
+    ["i", "com.EchoMusic.qobuz.soundfean", "Soundfean"],
+    ["j", "com.EchoMusic.qobuz.audius", "Audius Original FLAC"],
+    ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
+    ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
+  ] as const;
+
+  for (const [letter, id, name] of expected) {
+    const root = await worker.fetch(new Request(`https://addon.example/${letter}`), {});
+    assert.equal(root.status, 200, `/${letter} root`);
+    const manifest = await root.json() as { id: string; name: string };
+    assert.equal(manifest.id, id, `/${letter} id`);
+    assert.equal(manifest.name, name, `/${letter} name`);
+    const file = await worker.fetch(new Request(`https://addon.example/${letter}/manifest.json`), {});
+    assert.equal(file.status, 200, `/${letter}/manifest.json`);
+  }
+});
+
+test("NetEase route root and manifest remain available", async () => {
   const root = await worker.fetch(new Request("https://addon.example/g"), {});
   assert.equal(root.status, 200);
   const manifest = await root.json() as { id: string; name: string };
   assert.equal(manifest.id, "com.EchoMusic.qobuz.netease");
-  assert.equal(manifest.name, "NetEase Lossless Test");
+  assert.equal(manifest.name, "NetEase");
 
   const rootSlash = await worker.fetch(new Request("https://addon.example/g/"), {});
   assert.equal(rootSlash.status, 200);
 
-  const oldRoute = await worker.fetch(new Request("https://addon.example/a/manifest.json"), {});
+  const oldRoute = await worker.fetch(new Request("https://addon.example/z/manifest.json"), {});
   assert.equal(oldRoute.status, 404);
 });
 
 
-test("NetEase stream uses a no-store Worker proxy and preserves byte ranges", async () => {
+test("Monochrome diagnostic measures sequential 256 KB and 1 MB transfers", async () => {
   const originalFetch = globalThis.fetch;
-  const id = normalizeTrack({ upstreamId: "123456", title: "NetEase test track" }).id;
-  const requests: Array<{ host: string; range: string | null }> = [];
+  const id = normalizeTrack({ upstreamId: "987654321", title: "Diagnostic transfer test" }).id;
+  const receivedRanges: string[] = [];
 
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input));
-    const range = new Headers(init?.headers).get("Range");
-    requests.push({ host: url.hostname, range });
-
-    if (url.hostname === "meting.naihee.com") {
-      assert.equal(url.searchParams.get("type"), "url");
-      assert.equal(url.searchParams.get("id"), "123456");
-      assert.equal(url.searchParams.get("br"), "2000");
-      return new Response(null, {
-        status: 302,
-        headers: { Location: "https://m801.music.126.net/test-track.flac" },
-      });
-    }
-
-    assert.equal(url.hostname, "m801.music.126.net");
-    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    receivedRanges.push(new Headers(init?.headers).get("Range") ?? "");
+    const range = receivedRanges.at(-1);
+    const length = range === "bytes=0-262143" ? 256 * 1024 : 1024 * 1024;
+    return new Response(new Uint8Array(length), {
       status: 206,
       headers: {
-        "Content-Type": "audio/flac",
-        "Content-Length": "4",
-        "Content-Range": "bytes 0-3/1000",
+        "Content-Type": "application/octet-stream",
+        "Content-Length": String(length),
+        "Content-Range": `bytes 0-${length - 1}/2000000`,
         "Accept-Ranges": "bytes",
       },
     });
   }) as typeof fetch;
 
   try {
-    const streamResponse = await worker.fetch(
-      new Request(`https://addon.example/g/stream/${encodeURIComponent(id)}?quality=lossless`),
+    const response = await worker.fetch(
+      new Request(`https://addon.example/debug/monochrome/${encodeURIComponent(id)}`),
       {},
     );
-    assert.equal(streamResponse.status, 200);
-    assert.match(streamResponse.headers.get("Cache-Control") ?? "", /no-store/);
-    const stream = await streamResponse.json() as { url: string; format: string; codec: string };
-    assert.equal(stream.format, "flac");
-    assert.equal(stream.codec, "flac");
-    assert.equal(new URL(stream.url).pathname, `/g/audio/${id}`);
-
-    const audioResponse = await worker.fetch(
-      new Request(stream.url, { headers: { Range: "bytes=0-3" } }),
-      {},
-    );
-    assert.equal(audioResponse.status, 206);
-    assert.equal(audioResponse.headers.get("Content-Type"), "audio/flac");
-    assert.equal(audioResponse.headers.get("Content-Range"), "bytes 0-3/1000");
-    assert.equal(audioResponse.headers.get("Accept-Ranges"), "bytes");
-    assert.match(audioResponse.headers.get("Cache-Control") ?? "", /no-store/);
-    assert.deepEqual([...new Uint8Array(await audioResponse.arrayBuffer())], [0x66, 0x4c, 0x61, 0x43]);
-    assert.equal(requests.filter(item => item.host === "meting.naihee.com").length, 2);
-    assert.ok(requests.some(item => item.host === "m801.music.126.net" && item.range === "bytes=0-3"));
+    assert.equal(response.status, 200);
+    const body = await response.json() as { ok: boolean; probes: Array<{ status: number; targetBytes: number; bytesReceived: number }> };
+    assert.equal(body.ok, true);
+    assert.deepEqual(receivedRanges, ["bytes=0-262143", "bytes=0-1048575"]);
+    assert.equal(body.probes[0]?.status, 206);
+    assert.equal(body.probes[0]?.targetBytes, 256 * 1024);
+    assert.equal(body.probes[0]?.bytesReceived, 256 * 1024);
+    assert.equal(body.probes[1]?.status, 206);
+    assert.equal(body.probes[1]?.targetBytes, 1024 * 1024);
+    assert.equal(body.probes[1]?.bytesReceived, 1024 * 1024);
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("NetEase browser page uses isolated NetEase search and stream routes", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/g/web"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
+  const html = await response.text();
+  assert.match(html, /xhr\('\/g\/search\?/);
+  assert.match(html, /xhr\('\/g\/stream\//);
+  assert.doesNotMatch(html, /xhr\('\/search\?/);
+  assert.doesNotMatch(html, /xhr\('\/stream\//);
+});
+
+
+test("NetEase stream diagnostics accept raw numeric track IDs", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedUrls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requestedUrls.push(url.toString());
+    if (url.hostname === "api.qijieya.cn") {
+      assert.equal(url.searchParams.get("server"), "netease");
+      assert.equal(url.searchParams.get("type"), "url");
+      assert.equal(url.searchParams.get("id"), "416892104");
+      assert.equal(url.searchParams.get("br"), "2000");
+      assert.equal(init?.redirect, "manual");
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://m701.music.126.net/test-track.flac" },
+      });
+    }
+    assert.equal(url.hostname, "m701.music.126.net");
+    assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+      status: 206,
+      headers: {
+        "Content-Type": "audio/flac",
+        "Content-Range": "bytes 0-3/4",
+        "Content-Length": "4",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/g/debug/stream/416892104?quality=LOSSLESS"),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { stage: string; signature: string; httpStatus: number };
+    assert.equal(body.stage, "audio_probe");
+    assert.equal(body.signature, "flac");
+    assert.equal(body.httpStatus, 206);
+    assert.equal(requestedUrls.length, 2);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("unprefixed addon manifest remains available with the NetEase-primary provider", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/manifest.json"), {});
+  assert.equal(response.status, 200);
+  const manifest = await response.json() as { id: string; name: string };
+  assert.equal(manifest.id, "com.echomusic.lossless");
+  assert.equal(manifest.name, "Lossless");
 });

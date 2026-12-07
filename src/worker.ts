@@ -3,9 +3,10 @@ import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
-import { createProvider, createSourceProvider } from "./providers/index.js";
+import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
+import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
@@ -17,7 +18,18 @@ let cachedRoutes: Route[] | undefined;
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
-  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase Lossless Test", version: "1.0.0" },
+  qobuzdl: { id: "com.EchoMusic.qobuz.qobuzdl", name: "Qobuz-DL", version: "1.0.0" },
+  lastbabe: { id: "com.EchoMusic.qobuz.lastbabe", name: "LastBabe", version: "1.0.0" },
+  monochrome: { id: "com.EchoMusic.qobuz.monochrome", name: "Monochrome Lossless", version: "1.0.0" },
+  deezer: { id: "com.EchoMusic.qobuz.deezer", name: "Deezer", version: "1.0.0" },
+  eljohnzc: { id: "com.EchoMusic.qobuz.eljohnzc", name: "Eljohnzc", version: "1.0.0" },
+  instable: { id: "com.EchoMusic.qobuz.instable", name: "Instable", version: "1.0.0" },
+  netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase", version: "1.0.0" },
+  arcod: { id: "com.EchoMusic.qobuz.arcod", name: "ArcoD", version: "1.0.0" },
+  soundfean: { id: "com.EchoMusic.qobuz.soundfean", name: "Soundfean", version: "1.0.0" },
+  audius: { id: "com.EchoMusic.qobuz.audius", name: "Audius Original FLAC", version: "1.0.0" },
+  archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
+  jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -39,6 +51,15 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
+
+  // Browser interface for testing NetEase independently; /g itself remains the Echo addon manifest.
+  const neteaseWebPage = homePage
+    .replace("xhr('/search?", "xhr('/g/search?")
+    .replace("xhr('/stream/", "xhr('/g/stream/")
+    .replace("six providers racing for the best result.", "Search and stream music from NetEase.");
+  get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
 
   const registerAddon = (prefix: string, provider: QobuzProvider, manifest: { id: string; name: string; version: string }) => {
     // Opening /g directly should show the NetEase addon manifest.
@@ -84,9 +105,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     if (provider instanceof NeteaseProvider) {
       get(new RegExp("^" + prefix + "/debug/stream/([^/]+)$"), async (params, [rawId]) => {
         const id = decodeURIComponent(rawId ?? "");
-        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        // Accept raw numeric NetEase IDs for direct diagnostics, while preserving
+        // signature validation for the public IDs returned by the search endpoint.
+        const isNumericNetEaseId = /^\d{1,20}$/.test(id);
+        if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
-        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id, config.idSecret);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_stream_id" });
         const quality = parseQuality(params.get("quality") ?? undefined);
@@ -105,14 +129,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
-        if (provider instanceof MonochromeProvider || provider instanceof NeteaseProvider) {
+        if (provider instanceof MonochromeProvider) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           audioUrl.searchParams.set("quality", quality.toLowerCase());
-          return json({ ...rendition, url: audioUrl.toString() }, 200, {
-            "Cache-Control": "no-store, no-cache, must-revalidate",
-            "Pragma": "no-cache",
-            "Expires": "0",
-          });
+          return json({ ...rendition, url: audioUrl.toString() });
         }
         return json(rendition);
       } catch {
@@ -120,85 +140,97 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       }
     });
 
-    if (provider instanceof NeteaseProvider) {
-      get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
+    if (provider instanceof MonochromeProvider || provider instanceof PrimaryFallbackProvider) {
+      if (provider instanceof MonochromeProvider && !(provider instanceof PrimaryFallbackProvider)) {
+      // Read-only diagnostic: probe two tiny byte ranges and never expose the signed upstream URL.
+      get(new RegExp("^" + prefix + "/debug/monochrome/([^/]+)$"), async (_params, [rawId]) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
-          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "netease_audio_id" });
+          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_audio_id" });
         const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
         if (!upstreamId)
-          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "netease_audio_id" });
+          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_audio_id" });
 
-        const quality = parseQuality(params.get("quality") ?? undefined);
-        const stream = await provider.getStream(upstreamId, quality, "auto");
+        const stream = await provider.getStream(upstreamId, "LOSSLESS", "auto");
         if (!stream) throw notFound("track not available");
         const sourceUrl = new URL(stream.url);
-        const host = sourceUrl.hostname.toLowerCase();
-        if (sourceUrl.protocol !== "https:" || !(host === "music.126.net" || host.endsWith(".music.126.net")))
-          throw new AppError(502, "NetEase returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "netease_audio_proxy" });
+        const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
+        if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
+          throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "debug_audio_probe" });
 
-        const headers = new Headers({
-          "Accept": "audio/*, application/octet-stream;q=0.9, */*;q=0.1",
-          "Accept-Encoding": "identity",
-        });
-        for (const name of ["Range", "If-Range"])
-          if (request.headers.has(name)) headers.set(name, request.headers.get(name)!);
-
-        let upstreamResponse: Response | undefined;
-        for (let attempt = 0; attempt < 2; attempt += 1) {
-          upstreamResponse = await fetch(sourceUrl, {
-            method: request.method,
-            headers,
-            redirect: "follow",
-          });
-          if (upstreamResponse.status < 500 && upstreamResponse.status !== 429) break;
-          await upstreamResponse.body?.cancel().catch(() => undefined);
-          if (attempt === 0) {
-            const refreshed = await provider.getStream(upstreamId, quality, "auto");
-            if (!refreshed) throw notFound("track not available");
-            const refreshedUrl = new URL(refreshed.url);
-            const refreshedHost = refreshedUrl.hostname.toLowerCase();
-            if (refreshedUrl.protocol !== "https:" || !(refreshedHost === "music.126.net" || refreshedHost.endsWith(".music.126.net")))
-              throw new AppError(502, "NetEase returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "netease_audio_proxy" });
-            upstreamResponse = await fetch(refreshedUrl, {
-              method: request.method,
-              headers,
+        const probe = async (range: string, targetBytes: number) => {
+          const controller = new AbortController();
+          const startedAt = Date.now();
+          let firstByteMs: number | null = null;
+          let bytesReceived = 0;
+          const timeout = setTimeout(() => controller.abort(), 20000);
+          try {
+            const response = await fetch(sourceUrl, {
+              headers: { Range: range },
               redirect: "follow",
+              signal: controller.signal,
             });
-            break;
+            const headers = response.headers;
+            const headersElapsedMs = Date.now() - startedAt;
+            if (response.body) {
+              const reader = response.body.getReader();
+              try {
+                while (bytesReceived < targetBytes) {
+                  const part = await reader.read();
+                  if (part.done) break;
+                  if (firstByteMs === null) firstByteMs = Date.now() - startedAt;
+                  bytesReceived += part.value.byteLength;
+                }
+              } finally {
+                await reader.cancel().catch(() => undefined);
+              }
+            }
+            return {
+              requestedRange: range,
+              targetBytes,
+              status: response.status,
+              headersElapsedMs,
+              firstByteMs,
+              elapsedMs: Date.now() - startedAt,
+              bytesReceived,
+              bytesPerSecond: bytesReceived > 0
+                ? Math.round(bytesReceived / Math.max((Date.now() - startedAt) / 1000, 0.001))
+                : 0,
+              finalHost: response.url ? new URL(response.url).hostname : null,
+              contentType: headers.get("Content-Type"),
+              contentLength: headers.get("Content-Length"),
+              contentRange: headers.get("Content-Range"),
+              acceptRanges: headers.get("Accept-Ranges"),
+            };
+          } catch (error) {
+            return {
+              requestedRange: range,
+              targetBytes,
+              status: null,
+              headersElapsedMs: null,
+              firstByteMs,
+              elapsedMs: Date.now() - startedAt,
+              bytesReceived,
+              bytesPerSecond: 0,
+              error: error instanceof Error ? error.name : "UnknownError",
+              message: error instanceof Error ? error.message : "Probe failed",
+              timedOut: controller.signal.aborted,
+            };
+          } finally {
+            clearTimeout(timeout);
           }
-        }
-        if (!upstreamResponse) throw new AppError(502, "NetEase audio request failed", true, "AUDIO_UPSTREAM_FAILED", { stage: "netease_audio_proxy" });
-        if (!upstreamResponse.ok && upstreamResponse.status !== 206 && upstreamResponse.status !== 416) {
-          await upstreamResponse.body?.cancel().catch(() => undefined);
-          throw new AppError(502, "NetEase audio request failed", true, "AUDIO_UPSTREAM_FAILED", {
-            stage: "netease_audio_proxy", upstreamStatus: upstreamResponse.status,
-          });
-        }
+        };
 
-        const responseHeaders = new Headers({
-          "Content-Type": upstreamResponse.headers.get("Content-Type") ?? (stream.codec === "flac" ? "audio/flac" : "audio/mpeg"),
-          "X-Content-Type-Options": "nosniff",
-          "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
-          "Access-Control-Allow-Origin": "*",
-          "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
-          "Content-Disposition": "inline",
-          "Cache-Control": "no-store, no-cache, must-revalidate",
-          "Pragma": "no-cache",
-          "Expires": "0",
-          "Vary": "Range",
-        });
-        for (const name of ["Content-Length", "Content-Range", "ETag", "Last-Modified"])
-          if (upstreamResponse.headers.has(name))
-            responseHeaders.set(name, upstreamResponse.headers.get(name)!);
-        return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
-          status: upstreamResponse.status,
-          headers: responseHeaders,
-        });
+        // Run sequentially to reduce the chance of triggering upstream rate limits.
+        const smallProbe = await probe("bytes=0-262143", 256 * 1024);
+        await new Promise((resolve) => setTimeout(resolve, 750));
+        const largeProbe = await probe("bytes=0-1048575", 1024 * 1024);
+        const probes = [smallProbe, largeProbe];
+        return json({ ok: true, probes }, 200, { "Cache-Control": "no-store" });
       });
-    }
 
-    if (provider instanceof MonochromeProvider) {
+      }
+
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
@@ -212,8 +244,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!stream) throw notFound("track not available");
         const sourceUrl = new URL(stream.url);
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
-        if (sourceUrl.protocol !== "https:" || sourceUrl.hostname !== configuredHost)
-          throw new AppError(502, "Monochrome returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
+        const isMonochromeHost = sourceUrl.hostname === configuredHost;
+        const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
+        if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn)))
+          throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
         const headers = new Headers();
         const range = request.headers.get("Range");
@@ -223,7 +257,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
 
         const responseHeaders = new Headers({
-          "Content-Type": "audio/flac",
+          "Content-Type": stream.format === "mp3" ? "audio/mpeg" : "audio/flac",
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
@@ -242,8 +276,20 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
-  registerAddon("", createProvider(config), manifests.root);
+  // NetEase is primary on the unprefixed addon; Monochrome is used only when NetEase cannot serve a track.
+  registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
+  registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
+  registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
+  registerAddon("/c", createSourceProvider(config, "monochrome"), manifests.monochrome);
+  registerAddon("/d", createSourceProvider(config, "deezer"), manifests.deezer);
+  registerAddon("/e", createSourceProvider(config, "eljohnzc"), manifests.eljohnzc);
+  registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
   registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
+  registerAddon("/h", createSourceProvider(config, "arcod"), manifests.arcod);
+  registerAddon("/i", createSourceProvider(config, "qobuzmirror"), manifests.soundfean);
+  registerAddon("/j", createSourceProvider(config, "audius"), manifests.audius);
+  registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
+  registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   return routes;
 }
 

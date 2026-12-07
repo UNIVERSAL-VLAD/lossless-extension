@@ -28,6 +28,7 @@ test("NetEase search maps Meting results to addon tracks", async () => {
     assert.equal(tracks[0].title, "Get Lucky");
     assert.equal(tracks[0].artist, "Daft Punk");
     assert.equal(tracks[0].duration, 369);
+    assert.equal(tracks[0].artworkURL, "https://img.example/cover.jpg");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -81,4 +82,74 @@ test("NetEase does not advertise an MP3 response as lossless", async () => {
   } finally {
     globalThis.fetch = originalFetch;
   }
+});
+
+
+test("NetEase search falls back to the Meting cover endpoint when artwork is missing", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify([{
+    id: 987654,
+    name: "Coverless Track",
+    artist: "Test Artist",
+  }]), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
+
+  try {
+    const provider = new NeteaseProvider(loadConfig({ NETEASE_METING_BASE_URL: "https://api.example/meting/" }));
+    const tracks = await provider.search("Coverless Track", "LOSSLESS", "auto");
+    assert.equal(
+      tracks[0]?.artworkURL,
+      "https://api.example/meting/?server=netease&type=pic&id=987654&cover=500",
+    );
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("NetEase defaults to the same Meting API used for the verified FLAC test", () => {
+  const config = loadConfig({});
+  assert.equal(config.neteaseBaseUrl, "https://api.qijieya.cn/meting/");
+});
+
+test("primary provider searches NetEase first and wraps its track IDs", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "api.qijieya.cn");
+    assert.equal(url.searchParams.get("type"), "search");
+    return new Response(JSON.stringify([{ id: 1820944399, name: "Primary Test Song", artist: "Test Artist", pic: "https://img.example/primary.jpg" }]),
+      { headers: { "Content-Type": "application/json" } });
+  }) as typeof fetch;
+  try {
+    const { PrimaryFallbackProvider } = await import("../src/providers/primary-fallback.js");
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const tracks = await provider.search("Primary Test Song", "LOSSLESS", "auto");
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0]?.title, "Primary Test Song");
+    assert.match(tracks[0]?.upstreamId ?? "", /^primary1_/);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test("primary provider falls back to Monochrome when NetEase cannot provide FLAC", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    calls.push(url.toString());
+    if (url.hostname === "api.qijieya.cn" && url.searchParams.get("type") === "url")
+      return new Response(null, { status: 302, headers: { Location: "https://m8.music.126.net/test.mp3" } });
+    if (url.hostname === "m8.music.126.net") return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x04]), { status: 206 });
+    if (url.hostname === "tracks.monochrome.st" && url.pathname === "/search/tracks")
+      return new Response(JSON.stringify({ tracks: [{ id: "mono-track-1", title: "Primary Test Song", artistNames: ["Test Artist"] }] }),
+        { headers: { "Content-Type": "application/json" } });
+    throw new Error("Unexpected URL " + url);
+  }) as typeof fetch;
+  try {
+    const { PrimaryFallbackProvider } = await import("../src/providers/primary-fallback.js");
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const wrappedId = "primary1_" + Buffer.from(JSON.stringify({ source: "netease", id: "1820944399", title: "Primary Test Song", artist: "Test Artist" })).toString("base64url");
+    const stream = await provider.getStream(wrappedId, "LOSSLESS", "auto");
+    assert.equal(stream?.url, "https://tracks.monochrome.st/track/mono-track-1");
+    assert.ok(calls.some(url => url.includes("type=url&id=1820944399")));
+    assert.ok(calls.some(url => url.includes("/search/tracks")));
+  } finally { globalThis.fetch = originalFetch; }
 });
