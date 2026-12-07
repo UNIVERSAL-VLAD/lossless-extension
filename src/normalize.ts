@@ -46,6 +46,7 @@ export function normalizeTrack(
       Number.isFinite(track.duration) && (track.duration as number) >= 0
         ? track.duration
         : undefined,
+    isrc: track.isrc?.trim() || undefined,
     artworkURL: absoluteUrl(track.artworkURL),
     format: track.format?.toLowerCase(),
     audioQuality: track.audioQuality?.trim(),
