@@ -6,6 +6,7 @@ export interface QobuzTrack {
   artist?: string;
   album?: string;
   duration?: number;
+  isrc?: string;
   artworkURL?: string;
   format?: string;
   audioQuality?: string;
