@@ -234,6 +234,12 @@ test("JOOX route searches independently and only returns streams with a real FLA
     if (url.hostname === "music-api.gdstudio.xyz") {
       assert.equal(url.pathname, "/api.php");
       assert.equal(url.searchParams.get("source"), "joox");
+      assert.equal(new Headers(init?.headers).get("Referer"), "https://music.gdstudio.xyz/");
+      if (url.searchParams.get("types") === "pic") {
+        assert.equal(url.searchParams.get("id"), "cover-123");
+        assert.equal(url.searchParams.get("size"), "500");
+        return Response.json({ url: "https://img.joox.com/test-cover.jpg" });
+      }
       if (url.searchParams.get("types") === "search") {
         assert.equal(url.searchParams.get("name"), "Fly Away TheFatRat");
         return Response.json([{
@@ -241,6 +247,8 @@ test("JOOX route searches independently and only returns streams with a real FLA
           name: "Fly Away",
           artist: ["TheFatRat", "Anjulie"],
           album: "Fly Away",
+          pic_id: "cover-123",
+          play_duration: 214,
         }]);
       }
       assert.equal(url.searchParams.get("types"), "url");
@@ -262,10 +270,12 @@ test("JOOX route searches independently and only returns streams with a real FLA
       {},
     );
     assert.equal(search.status, 200);
-    const results = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; format?: string }> };
+    const results = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; duration?: number; artworkURL?: string; format?: string }> };
     assert.equal(results.tracks.length, 1);
     assert.equal(results.tracks[0]?.title, "Fly Away");
     assert.equal(results.tracks[0]?.artist, "TheFatRat, Anjulie");
+    assert.equal(results.tracks[0]?.duration, 214);
+    assert.equal(results.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
 
     const streamResponse = await worker.fetch(
       new Request(`https://addon.example/m/stream/${encodeURIComponent(results.tracks[0]!.id)}?quality=LOSSLESS`),
@@ -276,7 +286,7 @@ test("JOOX route searches independently and only returns streams with a real FLA
     assert.equal(stream.format, "flac");
     assert.equal(stream.quality, "LOSSLESS");
     assert.match(stream.url, /^https:\/\/hk\.stream\.music\.joox\.com\//);
-    assert.deepEqual(calls.map(url => url.searchParams.get("types")), ["search", "url"]);
+    assert.deepEqual(calls.map(url => url.searchParams.get("types")), ["search", "pic", "url"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
