@@ -2,9 +2,9 @@
 
 Self-hosted lossless audio addon for Echo Music.
 
-- The normal addon route (`/`) uses **Monochrome**.
-- NetEase is available separately at **`/g`** for testing.
-- ArcoD is available separately at **`/h`**, with its own browser test page at **`/h/web`**.
+- The normal addon route (`/`) uses **ArcoD first**, then **NetEase**, with **Monochrome as the final fallback**.
+- NetEase is also available separately at **`/g`** for testing.
+- ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 
 ## Cloudflare Workers deployment
 
@@ -18,7 +18,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 
 | URL | Purpose |
 |---|---|
-| `/` | Main addon, powered by Monochrome |
+| `/` | Main addon: ArcoD → NetEase → Monochrome fallback |
 | `/manifest.json` | Main addon manifest |
 | `/g` or `/g/` | NetEase test manifest |
 | `/g/manifest.json` | NetEase manifest |
@@ -31,9 +31,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
-NetEase uses the Naihee Meting-compatible API by default (`https://meting.naihee.com/api`). The endpoint can be overridden with `NETEASE_METING_BASE_URL`. CloudChewie was tested but returns only 30-second previews for playback, so it is not used as an audio fallback.
-
-Monochrome remains unchanged on the main route. NetEase is isolated and is not an automatic fallback.
+ArcoD is the primary source on `/`. If its search or stream is unavailable, the addon tries NetEase; Monochrome is the final fallback. Stream fallbacks require a matching title, artist, and compatible duration (or matching ISRC) to avoid substituting a different recording. NetEase uses the configured Meting-compatible API and is also exposed independently at `/g`.
 
 ## Development and tests
 
@@ -54,7 +52,7 @@ This community-maintained addon depends on third-party upstream providers. Users
 
 ## Isolated provider addons
 
-The default addon at `/` remains Monochrome-only. Alternative sources are exposed independently:
+The default addon at `/` uses the ordered ArcoD → NetEase → Monochrome fallback chain. Other providers remain exposed independently:
 
 | Route | Provider |
 |---|---|
