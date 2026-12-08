@@ -30,6 +30,7 @@ const manifests = {
   audius: { id: "com.EchoMusic.qobuz.audius", name: "Audius Original FLAC", version: "1.0.0" },
   archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
   jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
+  joox: { id: "com.EchoMusic.qobuz.joox", name: "JOOX FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -60,10 +61,14 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     .replace("<title>Echo Music · Lossless</title>", `<title>Echo Music · ${name} FLAC</title>`);
   const neteaseWebPage = providerWebPage("/g", "NetEase");
   const arcodWebPage = providerWebPage("/h", "ArcoD");
+  const jooxWebPage = providerWebPage("/m", "JOOX");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
   get(/^\/h\/web\/?$/, async () => new Response(arcodWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/m\/web\/?$/, async () => new Response(jooxWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
 
@@ -305,6 +310,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/j", createSourceProvider(config, "audius"), manifests.audius);
   registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
   registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
+  registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
   return routes;
 }
 
