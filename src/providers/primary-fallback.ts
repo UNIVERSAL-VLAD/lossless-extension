@@ -2,9 +2,10 @@ import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
+import { PublicFallbackProvider } from './public-fallback.js';
 
 export type TrackPayload = {
-  source: 'netease' | 'monochrome';
+  source: 'arcod' | 'netease' | 'monochrome';
   id: string;
   title: string;
   artist?: string;
@@ -12,33 +13,32 @@ export type TrackPayload = {
   isrc?: string;
 };
 
-/** NetEase-first provider with Monochrome search results and stream fallback. */
+/** ArcoD-first provider with NetEase and Monochrome as ordered fallbacks. */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
+  private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
 
   constructor(config: Config) {
     super(config);
+    this.arcod = new PublicFallbackProvider(config, 'arcod');
     this.netease = new NeteaseProvider(config);
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    // Search both catalogs: a non-empty NetEase response must not hide a match
-    // that exists only in Monochrome (including tracks with non-Latin titles).
-    const [neteaseResult, monochromeResult] = await Promise.allSettled([
-      this.netease.search(query, quality, atmos),
-      super.search(query, quality, atmos),
-    ]);
-    const neteaseTracks = neteaseResult.status === 'fulfilled'
-      ? neteaseResult.value.map(track => this.wrapTrack(track, 'netease'))
-      : [];
-    const monochromeTracks = monochromeResult.status === 'fulfilled'
-      ? monochromeResult.value.map(track => this.wrapTrack(track, 'monochrome'))
-      : [];
+    // Prefer ArcoD. Only query the next provider when the previous catalog
+    // returns no usable tracks or is unavailable.
+    try {
+      const tracks = await this.arcod.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'arcod'));
+    } catch { /* Continue to NetEase. */ }
 
-    if (neteaseResult.status === 'rejected' && monochromeResult.status === 'rejected') {
-      throw neteaseResult.reason;
-    }
-    return [...neteaseTracks, ...monochromeTracks];
+    try {
+      const tracks = await this.netease.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'netease'));
+    } catch { /* Continue to Monochrome. */ }
+
+    const tracks = await super.search(query, quality, atmos);
+    return tracks.map(track => this.wrapTrack(track, 'monochrome'));
   }
 
   async getStream(trackId: string, quality: Quality, atmos: string): Promise<QobuzStream | null> {
@@ -46,13 +46,32 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!payload) return null;
     if (payload.source === 'monochrome') return super.getStream(payload.id, quality, atmos);
 
-    try {
-      const primary = await this.netease.getStream(payload.id, quality, atmos);
-      if (primary) return primary;
-    } catch { /* A missing FLAC rendition should trigger the Monochrome fallback. */ }
+    if (payload.source === 'arcod') {
+      try {
+        const primary = await this.arcod.getStream(payload.id, quality, atmos);
+        if (primary) return primary;
+      } catch { /* Try the next provider for the exact same track. */ }
+    } else {
+      try {
+        const primary = await this.netease.getStream(payload.id, quality, atmos);
+        if (primary) return primary;
+      } catch { /* Try Monochrome. */ }
+    }
 
     const query = [payload.title, payload.artist].filter(Boolean).join(' ');
     if (!query) return null;
+
+    if (payload.source === 'arcod') {
+      try {
+        const candidates = await this.netease.search(query, quality, atmos);
+        const match = selectMonochromeMatch(payload, candidates);
+        if (match) {
+          const stream = await this.netease.getStream(match.upstreamId, quality, atmos);
+          if (stream) return stream;
+        }
+      } catch { /* Continue to the final fallback. */ }
+    }
+
     try {
       const candidates = await super.search(query, quality, atmos);
       const match = selectMonochromeMatch(payload, candidates);
@@ -60,7 +79,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     } catch { return null; }
   }
 
-  private wrapTrack(track: QobuzTrack, source: 'netease' | 'monochrome'): QobuzTrack {
+  private wrapTrack(track: QobuzTrack, source: TrackPayload['source']): QobuzTrack {
     const payload: TrackPayload = {
       source,
       id: track.upstreamId,
@@ -71,15 +90,15 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     };
     return {
       ...track,
-      upstreamId: 'primary1_' + Buffer.from(JSON.stringify(payload)).toString('base64url'),
+      upstreamId: 'primary2_' + Buffer.from(JSON.stringify(payload)).toString('base64url'),
     };
   }
 
   private decodeTrack(value: string): TrackPayload | null {
-    if (!value.startsWith('primary1_')) return null;
+    if (!value.startsWith('primary2_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'netease' && parsed.source !== 'monochrome') ||
+      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'monochrome') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
@@ -114,8 +133,6 @@ export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTra
     const durationMatches = durationDifference !== undefined &&
       durationDifference <= Math.max(4, Math.round(wantedDuration! * 0.03));
 
-    // Exact title + matching artist is preferred. A translated/romanized title
-    // is accepted only with the same artist and a very close duration.
     if (titleMatch && (!wantedArtists.length || artistMatch) &&
         (durationDifference === undefined || durationMatches)) {
       return [{ candidate, score: 500 - (durationDifference ?? 0) }];
