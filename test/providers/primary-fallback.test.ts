@@ -83,3 +83,94 @@ test('matching ISRC takes priority over translated titles', () => {
 
   assert.equal(selectMonochromeMatch(wanted, [correct])?.upstreamId, 'correct-isrc');
 });
+
+
+import { loadConfig } from '../../src/config.js';
+import { PrimaryFallbackProvider } from '../../src/providers/primary-fallback.js';
+
+function arcodPayload(items: Array<Record<string, unknown>>) {
+  return { data: { tracks: { items } } };
+}
+
+test('primary search prefers ArcoD and does not query fallback catalogs when it has results', async () => {
+  const originalFetch = globalThis.fetch;
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    assert.equal(url.hostname, 'arcod.xyz');
+    assert.equal(url.pathname, '/api/search');
+    return Response.json(arcodPayload([{
+      id: 1068442,
+      title: 'One More Time',
+      performer: { name: 'Daft Punk' },
+      album: { title: 'Discovery' },
+      duration: 320,
+      maximum_bit_depth: 24,
+    }]));
+  }) as typeof fetch;
+
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const tracks = await provider.search('Daft Punk', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0]?.title, 'One More Time');
+    assert.equal(tracks[0]?.format, 'flac');
+    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.source, 'arcod');
+    assert.deepEqual(hosts, ['arcod.xyz']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('primary search uses NetEase when ArcoD has no results', async () => {
+  const originalFetch = globalThis.fetch;
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
+    assert.equal(url.hostname, 'api.qijieya.cn');
+    assert.equal(url.searchParams.get('type'), 'search');
+    return Response.json([{ id: '123456', name: 'Numb', artist: 'Linkin Park', duration: 185 }]);
+  }) as typeof fetch;
+
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0]?.title, 'Numb');
+    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.source, 'netease');
+    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('primary search uses Monochrome only after ArcoD and NetEase return no results', async () => {
+  const originalFetch = globalThis.fetch;
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
+    if (url.hostname === 'api.qijieya.cn') return Response.json([]);
+    assert.equal(url.hostname, 'tracks.monochrome.st');
+    assert.equal(url.pathname, '/search/tracks');
+    return Response.json({ tracks: [{ id: 987654321, title: 'Fallback track', artistNames: ['Test Artist'] }] });
+  }) as typeof fetch;
+
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const tracks = await provider.search('Fallback track', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0]?.title, 'Fallback track');
+    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.source, 'monochrome');
+    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn', 'tracks.monochrome.st']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});

@@ -18,12 +18,16 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   assert.doesNotMatch(stream.url, /\/audio\//);
 });
 
-test("unprefixed addon also returns Monochrome fallback streams directly", async () => {
+test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", async () => {
   const originalFetch = globalThis.fetch;
   const requestedHosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     requestedHosts.push(url.hostname);
+    if (url.hostname === "arcod.xyz") {
+      assert.equal(url.pathname, "/api/search");
+      return Response.json({ data: { tracks: { items: [] } } });
+    }
     if (url.hostname === "api.qijieya.cn") return Response.json([]);
     assert.equal(url.hostname, "tracks.monochrome.st");
     assert.equal(url.pathname, "/search/tracks");
@@ -51,7 +55,7 @@ test("unprefixed addon also returns Monochrome fallback streams directly", async
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
     assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
-    assert.deepEqual(requestedHosts.sort(), ["api.qijieya.cn", "tracks.monochrome.st"]);
+    assert.deepEqual(requestedHosts, ["arcod.xyz", "api.qijieya.cn", "tracks.monochrome.st"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
