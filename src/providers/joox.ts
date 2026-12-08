@@ -4,6 +4,7 @@ const API_URL = 'https://music-api.gdstudio.xyz/api.php';
 const SITE_URL = 'https://music.gdstudio.xyz/';
 const TIMEOUT_MS = 8000;
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
+const artworkCache = new Map<string, string>();
 
 type Row = Record<string, unknown>;
 
@@ -65,56 +66,56 @@ export class JooxProvider implements QobuzProvider {
     const id = trackId.slice(5);
     if (!id || id.length > 512) return null;
 
-    const body = await this.request({
-      types: 'url',
-      source: 'joox',
-      id,
-      br: '999',
-    });
-    const audioUrl = isRecord(body) ? stringValue(body.url) : undefined;
-    if (!audioUrl) return null;
+    // JOOX may not expose 24-bit (999) for every track; try its 16-bit
+    // lossless tier (740) before declaring the track unavailable.
+    for (const br of ['999', '740']) {
+      const body = await this.request({ types: 'url', source: 'joox', id, br });
+      const audioUrl = isRecord(body) ? stringValue(body.url) : undefined;
+      if (!audioUrl) continue;
 
-    const parsed = new URL(audioUrl);
-    if (parsed.protocol !== 'https:' || !isJooxHost(parsed.hostname)) return null;
+      let parsed: URL;
+      try { parsed = new URL(audioUrl); } catch { continue; }
+      if (parsed.protocol !== 'https:' || !isJooxHost(parsed.hostname)) continue;
 
-    const response = await fetch(parsed, {
-      headers: { Range: 'bytes=0-3', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
-      redirect: 'follow',
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!response.ok && response.status !== 206) {
-      await response.body?.cancel();
-      return null;
-    }
-    const reader = response.body?.getReader();
-    if (!reader) return null;
-    const bytes: number[] = [];
-    try {
-      while (bytes.length < 4) {
-        const part = await reader.read();
-        if (part.done) break;
-        for (const byte of part.value) {
-          bytes.push(byte);
-          if (bytes.length === 4) break;
-        }
+      const response = await fetch(parsed, {
+        headers: { Range: 'bytes=0-3', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
+        redirect: 'follow',
+        signal: AbortSignal.timeout(TIMEOUT_MS),
+      });
+      if (!response.ok && response.status !== 206) {
+        await response.body?.cancel();
+        continue;
       }
-    } finally {
-      await reader.cancel().catch(() => undefined);
-    }
-    if (bytes.length !== 4 || !FLAC_SIGNATURE.every((byte, index) => bytes[index] === byte)) return null;
+      const reader = response.body?.getReader();
+      if (!reader) continue;
+      const bytes: number[] = [];
+      try {
+        while (bytes.length < 4) {
+          const part = await reader.read();
+          if (part.done) break;
+          for (const byte of part.value) {
+            bytes.push(byte);
+            if (bytes.length === 4) break;
+          }
+        }
+      } finally {
+        await reader.cancel().catch(() => undefined);
+      }
+      if (bytes.length !== 4 || !FLAC_SIGNATURE.every((byte, index) => bytes[index] === byte)) continue;
 
-    const finalUrl = response.url || parsed.toString();
-    const finalHost = new URL(finalUrl).hostname;
-    if (!isJooxHost(finalHost)) return null;
-    return {
-      url: finalUrl,
-      format: 'flac',
-      codec: 'flac',
-      container: 'flac',
-      quality: 'LOSSLESS',
-      manifest: 'none',
-      encrypted: false,
-    };
+      const finalUrl = response.url || parsed.toString();
+      if (!isJooxHost(new URL(finalUrl).hostname)) continue;
+      return {
+        url: finalUrl,
+        format: 'flac',
+        codec: 'flac',
+        container: 'flac',
+        quality: 'LOSSLESS',
+        manifest: 'none',
+        encrypted: false,
+      };
+    }
+    return null;
   }
 
   private async request(params: Record<string, string>): Promise<unknown> {
@@ -168,4 +169,27 @@ function isRecord(value: unknown): value is Row {
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() :
     typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
+}
+
+function rankTracks(tracks: QobuzTrack[], query: string): QobuzTrack[] {
+  const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFD')
+    .replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  const terms = normalize(query).split(/\\s+/).filter(term => term.length > 1);
+  const score = (track: QobuzTrack) => {
+    const title = normalize(track.title);
+    const artist = normalize(track.artist ?? '');
+    const combined = title + ' ' + artist;
+    let value = 0;
+    if (title === normalize(query)) value += 100;
+    if (title.includes(normalize(query))) value += 60;
+    for (const term of terms) {
+      if (title.split(' ').includes(term)) value += 8;
+      else if (artist.split(' ').includes(term)) value += 3;
+      else if (combined.includes(term)) value += 1;
+    }
+    return value;
+  };
+  return tracks.map((track, index) => ({ track, index, score: score(track) }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(item => item.track);
 }
