@@ -3,47 +3,55 @@ import assert from "node:assert/strict";
 import worker from "../src/worker.js";
 import { normalizeTrack } from "../src/normalize.js";
 
-test("Monochrome stream uses the Worker FLAC proxy and preserves byte ranges", async () => {
-  const originalFetch = globalThis.fetch;
+test("Monochrome stream returns its CDN URL directly without a Worker audio proxy", async () => {
   const id = normalizeTrack({ upstreamId: "123456789", title: "Test track" }).id;
-  let receivedRange: string | null = null;
+  const response = await worker.fetch(
+    new Request(`https://addon.example/c/stream/${encodeURIComponent(id)}?quality=lossless`),
+    {},
+  );
 
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+  assert.equal(response.status, 200);
+  const stream = await response.json() as { url: string; format: string };
+  assert.equal(stream.format, "flac");
+  assert.equal(stream.url, "https://tracks.monochrome.st/track/123456789");
+  assert.notEqual(new URL(stream.url).hostname, "addon.example");
+  assert.doesNotMatch(stream.url, /\/audio\//);
+});
+
+test("unprefixed addon also returns Monochrome fallback streams directly", async () => {
+  const originalFetch = globalThis.fetch;
+  const requestedHosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
+    requestedHosts.push(url.hostname);
+    if (url.hostname === "api.qijieya.cn") return Response.json([]);
     assert.equal(url.hostname, "tracks.monochrome.st");
-    assert.equal(url.pathname, "/track/123456789");
-    receivedRange = new Headers(init?.headers).get("Range");
-    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
-      status: 206,
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Length": "4",
-        "Content-Range": "bytes 0-3/4",
-        "Accept-Ranges": "bytes",
-      },
-    });
+    assert.equal(url.pathname, "/search/tracks");
+    return Response.json({ tracks: [{
+      id: 987654321,
+      title: "Fallback track",
+      artistNames: ["Test Artist"],
+    }] });
   }) as typeof fetch;
 
   try {
+    const search = await worker.fetch(
+      new Request("https://addon.example/search?q=Fallback%20track&quality=lossless"),
+      {},
+    );
+    assert.equal(search.status, 200);
+    const body = await search.json() as { tracks: Array<{ id: string }> };
+    assert.equal(body.tracks.length, 1);
+
     const streamResponse = await worker.fetch(
-      new Request(`https://addon.example/stream/${encodeURIComponent(id)}?quality=lossless`),
+      new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
       {},
     );
     assert.equal(streamResponse.status, 200);
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
-    assert.equal(new URL(stream.url).pathname, `/audio/${id}`);
-
-    const audioResponse = await worker.fetch(
-      new Request(stream.url, { headers: { Range: "bytes=0-3" } }),
-      {},
-    );
-    assert.equal(audioResponse.status, 206);
-    assert.equal(audioResponse.headers.get("Content-Type"), "audio/flac");
-    assert.equal(audioResponse.headers.get("Content-Range"), "bytes 0-3/4");
-    assert.equal(audioResponse.headers.get("Accept-Ranges"), "bytes");
-    assert.equal(receivedRange, "bytes=0-3");
-    assert.deepEqual([...new Uint8Array(await audioResponse.arrayBuffer())], [0x66, 0x4c, 0x61, 0x43]);
+    assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
+    assert.deepEqual(requestedHosts.sort(), ["api.qijieya.cn", "tracks.monochrome.st"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
