@@ -78,12 +78,9 @@ test("ArcoD stream verifies the FLAC signature before returning a playable URL",
       quality: url.searchParams.get("quality"),
       range: new Headers(init?.headers).get("Range"),
     });
-    if (url.hostname === "arcod.xyz") {
-      assert.equal(url.pathname, "/api/search");
+    if (url.hostname === "arcod.xyz" && url.pathname === "/api/search")
       return Response.json(arcodSearchPayload());
-    }
-    if (url.hostname === "api.arcod.xyz") {
-      assert.equal(url.pathname, "/api/player/stream/1068442");
+    if (url.hostname === "arcod.xyz" && url.pathname === "/api/player/stream/1068442") {
       assert.equal(url.searchParams.get("quality"), "27");
       return Response.json({
         url: "https://cdn.arcod.example/one-more-time.flac",
@@ -116,8 +113,9 @@ test("ArcoD rejects a stream whose bytes are not FLAC, even when metadata says F
   let probeCount = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    if (url.hostname === "arcod.xyz") return Response.json(arcodSearchPayload());
-    if (url.hostname === "api.arcod.xyz") {
+    if (url.hostname === "arcod.xyz" && url.pathname === "/api/search")
+      return Response.json(arcodSearchPayload());
+    if (url.hostname === "arcod.xyz" && url.pathname === "/api/player/stream/1068442") {
       return Response.json({
         url: "https://cdn.arcod.example/not-flac",
         format: "flac",
