@@ -52,12 +52,18 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
 
-  // Browser interface for testing NetEase independently; /g itself remains the Echo addon manifest.
-  const neteaseWebPage = homePage
-    .replace("xhr('/search?", "xhr('/g/search?")
-    .replace("xhr('/stream/", "xhr('/g/stream/")
-    .replace("six providers racing for the best result.", "Search and stream music from NetEase.");
+  // Independent browser test pages; addon roots remain JSON manifests.
+  const providerWebPage = (prefix: string, name: string) => homePage
+    .replace("xhr('/search?", `xhr('${prefix}/search?`)
+    .replace("xhr('/stream/", `xhr('${prefix}/stream/`)
+    .replace("six providers racing for the best result.", `Search and stream music from ${name}.`)
+    .replace("<title>Echo Music · Lossless</title>", `<title>Echo Music · ${name} FLAC</title>`);
+  const neteaseWebPage = providerWebPage("/g", "NetEase");
+  const arcodWebPage = providerWebPage("/h", "ArcoD");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/h\/web\/?$/, async () => new Response(arcodWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
 
