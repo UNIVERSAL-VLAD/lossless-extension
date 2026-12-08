@@ -1,7 +1,8 @@
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const API_URL = 'https://music-api.gdstudio.xyz/api.php';
-const TIMEOUT_MS = 6000;
+const SITE_URL = 'https://music.gdstudio.xyz/';
+const TIMEOUT_MS = 8000;
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -12,21 +13,21 @@ export class JooxProvider implements QobuzProvider {
       types: 'search',
       source: 'joox',
       name: query,
-      count: '20',
+      count: '10',
       pages: '1',
     });
     if (!Array.isArray(body)) throw new Error('JOOX_SEARCH_INVALID_RESPONSE');
 
     const seen = new Set<string>();
-    return body.filter(isRecord).flatMap((row): QobuzTrack[] => {
-      const id = stringValue(row.id) ?? stringValue(row.url_id);
+    const rows = body.filter(isRecord);
+    const tracks = rows.flatMap((row): QobuzTrack[] => {
+      // GDStudio documents id as the track ID; url_id is deprecated.
+      const id = stringValue(row.id);
       const title = stringValue(row.name) ?? stringValue(row.title);
       if (!id || !title || seen.has(id)) return [];
       seen.add(id);
-      const artists = Array.isArray(row.artist)
-        ? row.artist.filter((item): item is string => typeof item === 'string' && !!item.trim()).join(', ')
-        : stringValue(row.artist);
-      const durationValue = Number(row.duration);
+      const artists = artistNames(row.artist);
+      const durationValue = Number(row.play_duration ?? row.duration);
       return [{
         upstreamId: 'joox:' + id,
         title,
@@ -35,6 +36,28 @@ export class JooxProvider implements QobuzProvider {
         duration: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : undefined,
       }];
     });
+
+    // GDStudio returns pic_id, not a ready-to-use artwork URL.
+    // Resolve the cover separately, but cap the number of lookups to respect its rate limit.
+    await Promise.all(tracks.map(async (track, index) => {
+      const row = rows.find(item => stringValue(item.id) === track.upstreamId.slice(5));
+      const picId = row && stringValue(row.pic_id);
+      if (!picId || index >= 10) return;
+      try {
+        const image = await this.request({
+          types: 'pic',
+          source: 'joox',
+          id: picId,
+          size: '500',
+        });
+        const artworkURL = isRecord(image) ? stringValue(image.url) : undefined;
+        if (artworkURL && isSafeImageUrl(artworkURL)) track.artworkURL = artworkURL;
+      } catch {
+        // Missing artwork must not prevent search results from being returned.
+      }
+    }));
+
+    return tracks;
   }
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
@@ -98,7 +121,13 @@ export class JooxProvider implements QobuzProvider {
     const url = new URL(API_URL);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const response = await fetch(url, {
-      headers: { accept: 'application/json', 'user-agent': 'Lossless-Extension/1.0' },
+      headers: {
+        accept: 'application/json, text/javascript, */*;q=0.9',
+        'user-agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36',
+        origin: SITE_URL.slice(0, -1),
+        referer: SITE_URL,
+        'x-requested-with': 'XMLHttpRequest',
+      },
       signal: AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new Error('JOOX_API_HTTP_' + response.status);
@@ -110,8 +139,28 @@ export class JooxProvider implements QobuzProvider {
   }
 }
 
+function artistNames(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    const names = value.map(item => {
+      if (typeof item === 'string') return item.trim();
+      if (isRecord(item)) return stringValue(item.name);
+      return undefined;
+    }).filter((item): item is string => !!item);
+    return names.length ? names.join(', ') : undefined;
+  }
+  if (isRecord(value)) return stringValue(value.name);
+  return stringValue(value);
+}
 function isJooxHost(host: string): boolean {
   return host === 'joox.com' || host.endsWith('.joox.com');
+}
+function isSafeImageUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === 'https:' && (url.hostname.endsWith('.joox.com') || url.hostname === 'joox.com' || url.hostname.endsWith('.gdstudio.xyz'));
+  } catch {
+    return false;
+  }
 }
 function isRecord(value: unknown): value is Row {
   return typeof value === 'object' && value !== null;
