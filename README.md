@@ -5,6 +5,7 @@ Self-hosted lossless audio addon for Echo Music.
 - The normal addon route (`/`) uses **ArcoD first**, then **NetEase**, with **Monochrome as the final fallback**.
 - NetEase is also available separately at **`/g`** for testing.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
+- JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
 
 ## Cloudflare Workers deployment
 
@@ -28,6 +29,10 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 | `/h/search?q=...` | ArcoD search |
 | `/h/stream/<id>` | ArcoD stream resolution |
 | `/h/web` | ArcoD browser test page |
+| `/m` or `/m/manifest.json` | JOOX addon manifest |
+| `/m/search?q=...` | JOOX search |
+| `/m/stream/<id>` | JOOX FLAC stream resolution |
+| `/m/web` | JOOX browser test page |
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
@@ -69,5 +74,6 @@ The default addon at `/` uses the ordered ArcoD → NetEase → Monochrome fallb
 | `/j` | Audius original FLAC |
 | `/k` | Internet Archive FLAC |
 | `/l` | Jamendo FLAC |
+| `/m` | JOOX FLAC |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
