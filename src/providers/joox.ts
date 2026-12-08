@@ -58,7 +58,7 @@ export class JooxProvider implements QobuzProvider {
       }
     }));
 
-    return tracks;
+    return rankTracks(tracks, query);
   }
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
@@ -66,54 +66,58 @@ export class JooxProvider implements QobuzProvider {
     const id = trackId.slice(5);
     if (!id || id.length > 512) return null;
 
-    // JOOX may not expose 24-bit (999) for every track; try its 16-bit
-    // lossless tier (740) before declaring the track unavailable.
+    // Some tracks fail on the 24-bit endpoint or the returned CDN URL.
+    // Retry at 16-bit lossless; provider errors must not escape as Worker HTTP 500.
     for (const br of ['999', '740']) {
-      const body = await this.request({ types: 'url', source: 'joox', id, br });
-      const audioUrl = isRecord(body) ? stringValue(body.url) : undefined;
-      if (!audioUrl) continue;
-
-      let parsed: URL;
-      try { parsed = new URL(audioUrl); } catch { continue; }
-      if (parsed.protocol !== 'https:' || !isJooxHost(parsed.hostname)) continue;
-
-      const response = await fetch(parsed, {
-        headers: { Range: 'bytes=0-3', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
-        redirect: 'follow',
-        signal: AbortSignal.timeout(TIMEOUT_MS),
-      });
-      if (!response.ok && response.status !== 206) {
-        await response.body?.cancel();
-        continue;
-      }
-      const reader = response.body?.getReader();
-      if (!reader) continue;
-      const bytes: number[] = [];
       try {
-        while (bytes.length < 4) {
-          const part = await reader.read();
-          if (part.done) break;
-          for (const byte of part.value) {
-            bytes.push(byte);
-            if (bytes.length === 4) break;
-          }
-        }
-      } finally {
-        await reader.cancel().catch(() => undefined);
-      }
-      if (bytes.length !== 4 || !FLAC_SIGNATURE.every((byte, index) => bytes[index] === byte)) continue;
+        const body = await this.request({ types: 'url', source: 'joox', id, br });
+        const audioUrl = isRecord(body) ? stringValue(body.url) : undefined;
+        if (!audioUrl) continue;
 
-      const finalUrl = response.url || parsed.toString();
-      if (!isJooxHost(new URL(finalUrl).hostname)) continue;
-      return {
-        url: finalUrl,
-        format: 'flac',
-        codec: 'flac',
-        container: 'flac',
-        quality: 'LOSSLESS',
-        manifest: 'none',
-        encrypted: false,
-      };
+        let parsed: URL;
+        try { parsed = new URL(audioUrl); } catch { continue; }
+        if (parsed.protocol !== 'https:' || !isJooxHost(parsed.hostname)) continue;
+
+        const response = await fetch(parsed, {
+          headers: { Range: 'bytes=0-3', accept: 'audio/*, application/octet-stream;q=0.9, */*;q=0.1' },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(TIMEOUT_MS),
+        });
+        if (!response.ok && response.status !== 206) {
+          await response.body?.cancel();
+          continue;
+        }
+        const reader = response.body?.getReader();
+        if (!reader) continue;
+        const bytes: number[] = [];
+        try {
+          while (bytes.length < 4) {
+            const part = await reader.read();
+            if (part.done) break;
+            for (const byte of part.value) {
+              bytes.push(byte);
+              if (bytes.length === 4) break;
+            }
+          }
+        } finally {
+          await reader.cancel().catch(() => undefined);
+        }
+        if (bytes.length !== 4 || !FLAC_SIGNATURE.every((byte, index) => bytes[index] === byte)) continue;
+
+        const finalUrl = response.url || parsed.toString();
+        if (!isJooxHost(new URL(finalUrl).hostname)) continue;
+        return {
+          url: finalUrl,
+          format: 'flac',
+          codec: 'flac',
+          container: 'flac',
+          quality: 'LOSSLESS',
+          manifest: 'none',
+          encrypted: false,
+        };
+      } catch {
+        // Retry the next lossless tier; a single upstream failure is not fatal.
+      }
     }
     return null;
   }
