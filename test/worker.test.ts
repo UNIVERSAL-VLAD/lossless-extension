@@ -117,7 +117,7 @@ test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", a
     assert.equal(streamResponse.status, 200);
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
-    assert.match(stream.url, /^https:\\/\\/hk\\.stream\\.music\\.joox\\.com\\//);
+    assert.ok(stream.url.startsWith("https://hk.stream.music.joox.com/"));
   } finally {
     globalThis.fetch = originalFetch;
   }
