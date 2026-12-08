@@ -7,10 +7,11 @@ import { LastBabeProvider } from './lastbabe.js';
 import { InstableProvider } from './instable.js';
 import { RemoteAddonProvider } from './remote-addon.js';
 import { PublicFallbackProvider } from './public-fallback.js';
+import { JooxProvider } from './joox.js';
 
 export type IsolatedSource =
   | 'qobuzdl' | 'lastbabe' | 'monochrome' | 'deezer' | 'eljohnzc'
-  | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo';
+  | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo' | 'joox';
 
 export function createProvider(config: Config): QobuzProvider {
   // Keep the normal addon unchanged: Monochrome only, with no cross-source fallback.
@@ -19,6 +20,7 @@ export function createProvider(config: Config): QobuzProvider {
 
 export function createSourceProvider(config: Config, source: IsolatedSource): QobuzProvider {
   switch (source) {
+    case 'joox': return new JooxProvider();
     case 'qobuzdl': return new QobuzDlProvider(config);
     case 'lastbabe': return new LastBabeProvider(config);
     case 'monochrome': return new MonochromeProvider(config);
