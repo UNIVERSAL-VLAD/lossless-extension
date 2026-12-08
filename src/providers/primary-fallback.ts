@@ -13,7 +13,7 @@ export type TrackPayload = {
   isrc?: string;
 };
 
-/** ArcoD-first provider with NetEase and Monochrome as ordered fallbacks. */
+/** ArcoD-first provider with NetEase, JOOX, and Monochrome as ordered fallbacks. */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
@@ -46,16 +46,21 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!payload) return null;
     if (payload.source === 'monochrome') return super.getStream(payload.id, quality, atmos);
 
-    if (payload.source === 'arcod') {
+    if (payload.source === 'joox') {
+      try {
+        const primary = await this.joox.getStream(payload.id, quality, atmos);
+        if (primary) return primary;
+      } catch { /* Continue to Monochrome. */ }
+    } else if (payload.source === 'arcod') {
       try {
         const primary = await this.arcod.getStream(payload.id, quality, atmos);
         if (primary) return primary;
       } catch { /* Try the next provider for the exact same track. */ }
-    } else {
+    } else if (payload.source === 'netease') {
       try {
         const primary = await this.netease.getStream(payload.id, quality, atmos);
         if (primary) return primary;
-      } catch { /* Try Monochrome. */ }
+      } catch { /* Try JOOX, then Monochrome. */ }
     }
 
     const query = [payload.title, payload.artist].filter(Boolean).join(' ');
@@ -67,6 +72,17 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         const match = selectMonochromeMatch(payload, candidates);
         if (match) {
           const stream = await this.netease.getStream(match.upstreamId, quality, atmos);
+          if (stream) return stream;
+        }
+      } catch { /* Continue to JOOX. */ }
+    }
+
+    if (payload.source !== 'joox') {
+      try {
+        const candidates = await this.joox.search(query, quality, atmos);
+        const match = selectMonochromeMatch(payload, candidates);
+        if (match) {
+          const stream = await this.joox.getStream(match.upstreamId, quality, atmos);
           if (stream) return stream;
         }
       } catch { /* Continue to the final fallback. */ }
@@ -98,7 +114,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'monochrome') ||
+      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'joox' && parsed.source !== 'monochrome') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
