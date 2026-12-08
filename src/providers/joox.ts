@@ -177,20 +177,27 @@ function stringValue(value: unknown): string | undefined {
 
 function rankTracks(tracks: QobuzTrack[], query: string): QobuzTrack[] {
   const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFD')
-    .replace(/[^a-z0-9]+/g, ' ').trim();
+    .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const normalizedQuery = normalize(query);
-  const terms = normalizedQuery.split(' ').filter(term => term.length > 1);
+  const terms = normalizedQuery.split(/\s+/).filter(term => term.length > 1);
   const score = (track: QobuzTrack) => {
     const title = normalize(track.title);
     const artist = normalize(track.artist ?? '');
+    const titleTokens = new Set(title.split(' '));
+    const artistTokens = new Set(artist.split(' '));
     let value = 0;
-    if (title === normalizedQuery) value += 100;
-    else if (title.startsWith(normalizedQuery)) value += 70;
-    else if (title.includes(normalizedQuery)) value += 45;
+    if (title === normalizedQuery) value += 1000;
+    else if (title.startsWith(normalizedQuery)) value += 700;
+    else if (title.includes(normalizedQuery)) value += 500;
     for (const term of terms) {
-      if (title.split(' ').includes(term)) value += 8;
-      else if (artist.split(' ').includes(term)) value += 3;
+      if (titleTokens.has(term)) value += 40;
+      else if (artistTokens.has(term)) value += 100;
+      else value -= 150;
     }
+    if (/\b(karaoke|cover|tribute|workout|the hit crew|made famous)\b/.test(artist + ' ' + title))
+      value -= 120;
+    if (/\b(explicit|clean|radio edit|remix|instrumental|slowed|sped up)\b/.test(title))
+      value -= 15;
     return value;
   };
   return tracks.map((track, index) => ({ track, index, score: score(track) }))

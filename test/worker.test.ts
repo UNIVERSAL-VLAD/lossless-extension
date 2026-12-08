@@ -292,6 +292,34 @@ test("JOOX route searches independently and only returns streams with a real FLA
   }
 });
 
+test("JOOX ranking prioritizes artist matches over title-only matches", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.hostname !== "music-api.gdstudio.xyz") throw new Error("Unexpected host");
+    assert.equal(url.searchParams.get("types"), "search");
+    return Response.json([
+      { id: "wrong-1", name: "Loser", artist: ["Other Artist"] },
+      { id: "wrong-2", name: "Loser (Remix)", artist: ["Various Artists"] },
+      { id: "right", name: "Loser", artist: ["Tame Impala"] },
+      { id: "wrong-3", name: "Loser", artist: ["The Hit Crew"] },
+    ]);
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/m/search?q=Loser%20Tame%20Impala"),
+      {},
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { tracks: Array<{ title: string; artist: string }> };
+    assert.equal(body.tracks[0]?.title, "Loser");
+    assert.equal(body.tracks[0]?.artist, "Tame Impala");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("JOOX browser page uses its isolated search and stream routes", async () => {
   const response = await worker.fetch(new Request("https://addon.example/m/web"), {});
   assert.equal(response.status, 200);
