@@ -177,19 +177,19 @@ function stringValue(value: unknown): string | undefined {
 
 function rankTracks(tracks: QobuzTrack[], query: string): QobuzTrack[] {
   const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
-  const terms = normalize(query).split(/\\s+/).filter(term => term.length > 1);
+    .replace(/[^a-z0-9]+/g, ' ').trim();
+  const normalizedQuery = normalize(query);
+  const terms = normalizedQuery.split(' ').filter(term => term.length > 1);
   const score = (track: QobuzTrack) => {
     const title = normalize(track.title);
     const artist = normalize(track.artist ?? '');
-    const combined = title + ' ' + artist;
     let value = 0;
-    if (title === normalize(query)) value += 100;
-    if (title.includes(normalize(query))) value += 60;
+    if (title === normalizedQuery) value += 100;
+    else if (title.startsWith(normalizedQuery)) value += 70;
+    else if (title.includes(normalizedQuery)) value += 45;
     for (const term of terms) {
       if (title.split(' ').includes(term)) value += 8;
       else if (artist.split(' ').includes(term)) value += 3;
-      else if (combined.includes(term)) value += 1;
     }
     return value;
   };
