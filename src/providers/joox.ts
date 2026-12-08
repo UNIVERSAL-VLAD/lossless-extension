@@ -33,8 +33,6 @@ export class JooxProvider implements QobuzProvider {
         artist: artists || undefined,
         album: stringValue(row.album),
         duration: Number.isFinite(durationValue) && durationValue > 0 ? durationValue : undefined,
-        format: 'flac',
-        audioQuality: 'LOSSLESS',
       }];
     });
   }
