@@ -2,10 +2,11 @@ import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
+import { JooxProvider } from './joox.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 
 export type TrackPayload = {
-  source: 'arcod' | 'netease' | 'monochrome';
+  source: 'arcod' | 'netease' | 'joox' | 'monochrome';
   id: string;
   title: string;
   artist?: string;
@@ -17,11 +18,13 @@ export type TrackPayload = {
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
+  private readonly joox: JooxProvider;
 
   constructor(config: Config) {
     super(config);
     this.arcod = new PublicFallbackProvider(config, 'arcod');
     this.netease = new NeteaseProvider(config);
+    this.joox = new JooxProvider();
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
@@ -35,6 +38,11 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const tracks = await this.netease.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'netease'));
+    } catch { /* Continue to JOOX. */ }
+
+    try {
+      const tracks = await this.joox.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'joox'));
     } catch { /* Continue to Monochrome. */ }
 
     const tracks = await super.search(query, quality, atmos);
