@@ -291,7 +291,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
-  // NetEase is primary on the unprefixed addon; Monochrome is used only when NetEase cannot serve a track.
+  // ArcoD is primary on the unprefixed addon, followed by NetEase and Monochrome.
   registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
   registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
   registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
