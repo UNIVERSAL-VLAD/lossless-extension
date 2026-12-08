@@ -90,12 +90,12 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     };
     return {
       ...track,
-      upstreamId: 'primary2_' + Buffer.from(JSON.stringify(payload)).toString('base64url'),
+      upstreamId: 'primary1_' + Buffer.from(JSON.stringify(payload)).toString('base64url'),
     };
   }
 
   private decodeTrack(value: string): TrackPayload | null {
-    if (!value.startsWith('primary2_')) return null;
+    if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
       if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'monochrome') ||
