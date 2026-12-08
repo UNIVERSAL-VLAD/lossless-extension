@@ -61,7 +61,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     .replace("<title>Echo Music · Lossless</title>", `<title>Echo Music · ${name} FLAC</title>`);
   const neteaseWebPage = providerWebPage("/g", "NetEase");
   const arcodWebPage = providerWebPage("/h", "ArcoD");
-  const jooxWebPage = providerWebPage("/m", "JOOX");
+  const jooxWebPage = providerWebPage("/m", "JOOX")
+    .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
