@@ -295,3 +295,36 @@ test("JOOX browser page uses its isolated search and stream routes", async () =>
   assert.doesNotMatch(html, /xhr\('\/search\?/);
   assert.doesNotMatch(html, /xhr\('\/stream\//);
 });
+
+
+test("JOOX rejects a lossy payload even when the stream URL ends in .flac", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    if (url.hostname === "music-api.gdstudio.xyz" && url.searchParams.get("types") === "search") {
+      return Response.json([{ id: "lossy-track-id", name: "Fake FLAC", artist: ["Test Artist"] }]);
+    }
+    if (url.hostname === "music-api.gdstudio.xyz") {
+      assert.equal(url.searchParams.get("br"), "999");
+      return Response.json({ url: "https://hk.stream.music.joox.com/fake.flac?vkey=test" });
+    }
+    return new Response(new Uint8Array([0x49, 0x44, 0x33, 0x04]), {
+      status: 206,
+      headers: { "Content-Type": "audio/mpeg", "Content-Range": "bytes 0-3/1000" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const search = await worker.fetch(new Request("https://addon.example/m/search?q=Fake%20FLAC"), {});
+    const results = await search.json() as { tracks: Array<{ id: string }> };
+    const stream = await worker.fetch(
+      new Request(`https://addon.example/m/stream/${encodeURIComponent(results.tracks[0]!.id)}?quality=LOSSLESS`),
+      {},
+    );
+    assert.equal(stream.status, 404);
+    const body = await stream.json() as { error: string };
+    assert.equal(body.error, "track not available");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
