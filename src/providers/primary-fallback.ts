@@ -2,10 +2,11 @@ import type { Config } from '../config.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
+import { JooxProvider } from './joox.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 
 export type TrackPayload = {
-  source: 'arcod' | 'netease' | 'monochrome';
+  source: 'arcod' | 'netease' | 'joox' | 'monochrome';
   id: string;
   title: string;
   artist?: string;
@@ -13,15 +14,17 @@ export type TrackPayload = {
   isrc?: string;
 };
 
-/** ArcoD-first provider with NetEase and Monochrome as ordered fallbacks. */
+/** ArcoD-first provider with NetEase, JOOX, and Monochrome as ordered fallbacks. */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
+  private readonly joox: JooxProvider;
 
   constructor(config: Config) {
     super(config);
     this.arcod = new PublicFallbackProvider(config, 'arcod');
     this.netease = new NeteaseProvider(config);
+    this.joox = new JooxProvider();
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
@@ -35,6 +38,11 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const tracks = await this.netease.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'netease'));
+    } catch { /* Continue to JOOX. */ }
+
+    try {
+      const tracks = await this.joox.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'joox'));
     } catch { /* Continue to Monochrome. */ }
 
     const tracks = await super.search(query, quality, atmos);
@@ -46,16 +54,21 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!payload) return null;
     if (payload.source === 'monochrome') return super.getStream(payload.id, quality, atmos);
 
-    if (payload.source === 'arcod') {
+    if (payload.source === 'joox') {
+      try {
+        const primary = await this.joox.getStream(payload.id, quality, atmos);
+        if (primary) return primary;
+      } catch { /* Continue to Monochrome. */ }
+    } else if (payload.source === 'arcod') {
       try {
         const primary = await this.arcod.getStream(payload.id, quality, atmos);
         if (primary) return primary;
       } catch { /* Try the next provider for the exact same track. */ }
-    } else {
+    } else if (payload.source === 'netease') {
       try {
         const primary = await this.netease.getStream(payload.id, quality, atmos);
         if (primary) return primary;
-      } catch { /* Try Monochrome. */ }
+      } catch { /* Try JOOX, then Monochrome. */ }
     }
 
     const query = [payload.title, payload.artist].filter(Boolean).join(' ');
@@ -67,6 +80,17 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         const match = selectMonochromeMatch(payload, candidates);
         if (match) {
           const stream = await this.netease.getStream(match.upstreamId, quality, atmos);
+          if (stream) return stream;
+        }
+      } catch { /* Continue to JOOX. */ }
+    }
+
+    if (payload.source !== 'joox') {
+      try {
+        const candidates = await this.joox.search(query, quality, atmos);
+        const match = selectMonochromeMatch(payload, candidates);
+        if (match) {
+          const stream = await this.joox.getStream(match.upstreamId, quality, atmos);
           if (stream) return stream;
         }
       } catch { /* Continue to the final fallback. */ }
@@ -98,7 +122,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'monochrome') ||
+      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'joox' && parsed.source !== 'monochrome') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||

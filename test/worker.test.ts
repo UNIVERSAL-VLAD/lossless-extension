@@ -29,6 +29,7 @@ test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", 
       return Response.json({ data: { tracks: { items: [] } } });
     }
     if (url.hostname === "api.qijieya.cn") return Response.json([]);
+    if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
     assert.equal(url.hostname, "tracks.monochrome.st");
     assert.equal(url.pathname, "/search/tracks");
     return Response.json({ tracks: [{
@@ -55,12 +56,72 @@ test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", 
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
     assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
-    assert.deepEqual(requestedHosts, ["arcod.xyz", "api.qijieya.cn", "tracks.monochrome.st"]);
+    assert.deepEqual(requestedHosts, ["arcod.xyz", "api.qijieya.cn", "music-api.gdstudio.xyz", "tracks.monochrome.st"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
+
+
+test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requested.push(url.hostname + url.searchParams.get("types")?.toString());
+    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
+    if (url.hostname === "api.qijieya.cn") return Response.json([]);
+    if (url.hostname === "music-api.gdstudio.xyz") {
+      const type = url.searchParams.get("types");
+      if (type === "search") return Response.json([{
+        id: "joox-track-123",
+        name: "Test Track",
+        artist: ["Test Artist"],
+        pic_id: "cover-123",
+        play_duration: 180,
+      }]);
+      if (type === "pic") return Response.json({ url: "https://img.joox.com/test-cover.jpg" });
+      if (type === "url") return Response.json({ url: "https://hk.stream.music.joox.com/test.flac?vkey=test", br: 999 });
+    }
+    assert.equal(url.hostname, "hk.stream.music.joox.com");
+    assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+      status: 206,
+      headers: { "Content-Type": "audio/x-flac", "Content-Range": "bytes 0-3/1000" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const search = await worker.fetch(
+      new Request("https://addon.example/search?q=Test%20Track%20Test%20Artist&quality=lossless"),
+      {},
+    );
+    assert.equal(search.status, 200);
+    const body = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; artworkURL?: string }> };
+    assert.equal(body.tracks.length, 1);
+    assert.equal(body.tracks[0]?.title, "Test Track");
+    assert.equal(body.tracks[0]?.artist, "Test Artist");
+    assert.equal(body.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
+    assert.deepEqual(requested.slice(0, 4), [
+      "arcod.xyzundefined",
+      "api.qijieya.cnundefined",
+      "music-api.gdstudio.xyzsearch",
+      "music-api.gdstudio.xyzpic",
+    ]);
+
+    const streamResponse = await worker.fetch(
+      new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
+      {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const stream = await streamResponse.json() as { url: string; format: string };
+    assert.equal(stream.format, "flac");
+    assert.ok(stream.url.startsWith("https://hk.stream.music.joox.com/"));
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
 
 test("all provider letter routes expose independent addon manifests", async () => {
   const expected = [
