@@ -130,6 +130,16 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       try {
         const rendition = streamResponse(stream, quality);
         if (provider instanceof MonochromeProvider) {
+          const streamHost = new URL(rendition.url).hostname.toLowerCase();
+          const monochromeHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname.toLowerCase();
+
+          // Let Monochrome audio play directly from its CDN. This avoids routing
+          // every byte through the Worker and avoids resolving the same stream again
+          // when the player starts requesting byte ranges.
+          if (streamHost === monochromeHost) return json(rendition);
+
+          // Keep the proxy for non-Monochrome streams returned by the primary
+          // fallback provider (currently NetEase), preserving its existing behavior.
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           audioUrl.searchParams.set("quality", quality.toLowerCase());
           return json({ ...rendition, url: audioUrl.toString() });
