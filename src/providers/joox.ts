@@ -177,37 +177,26 @@ function stringValue(value: unknown): string | undefined {
 
 function rankTracks(tracks: QobuzTrack[], query: string): QobuzTrack[] {
   const normalize = (value: string) => value.toLocaleLowerCase().normalize('NFD')
-    .replace(/[\\u0300-\\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+    .replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
   const normalizedQuery = normalize(query);
-  const terms = normalizedQuery.split(/\\s+/).filter(term => term.length > 1);
+  const terms = normalizedQuery.split(/\s+/).filter(term => term.length > 1);
   const score = (track: QobuzTrack) => {
     const title = normalize(track.title);
     const artist = normalize(track.artist ?? '');
-    const combined = title + ' ' + artist;
     const titleTokens = new Set(title.split(' '));
     const artistTokens = new Set(artist.split(' '));
     let value = 0;
-
-    // Exact/near-exact title matches should dominate broad token matches.
     if (title === normalizedQuery) value += 1000;
     else if (title.startsWith(normalizedQuery)) value += 700;
     else if (title.includes(normalizedQuery)) value += 500;
-
-    // Every query token must be accounted for. This prevents a generic title
-    // match (e.g. "Loser") outranking "Loser — Tame Impala" on that query.
     for (const term of terms) {
       if (titleTokens.has(term)) value += 40;
       else if (artistTokens.has(term)) value += 100;
       else value -= 150;
     }
-
-    // Penalize obvious covers/workout compilations when the query doesn't
-    // explicitly ask for them; JOOX often returns these alongside originals.
-    if (/\\b(karaoke|cover|tribute|workout|the hit crew|made famous)\\b/.test(artist + ' ' + title))
+    if (/\b(karaoke|cover|tribute|workout|the hit crew|made famous)\b/.test(artist + ' ' + title))
       value -= 120;
-
-    // Prefer clean canonical titles over tagged edits when otherwise tied.
-    if (/\\b(explicit|clean|radio edit|remix|instrumental|slowed|sped up)\\b/.test(title))
+    if (/\b(explicit|clean|radio edit|remix|instrumental|slowed|sped up)\b/.test(title))
       value -= 15;
     return value;
   };
