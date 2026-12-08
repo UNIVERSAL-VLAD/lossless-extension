@@ -4,7 +4,7 @@ Self-hosted lossless audio addon for Echo Music.
 
 - The normal addon route (`/`) uses **Monochrome**.
 - NetEase is available separately at **`/g`** for testing.
-- No other unverified provider routes are exposed.
+- ArcoD is available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 
 ## Cloudflare Workers deployment
 
@@ -23,6 +23,11 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/g` or `/g/` | NetEase test manifest |
 | `/g/manifest.json` | NetEase manifest |
 | `/g/search?q=...` | NetEase search |
+| `/g/web` | NetEase browser test page |
+| `/h` or `/h/manifest.json` | ArcoD addon manifest |
+| `/h/search?q=...` | ArcoD search |
+| `/h/stream/<id>` | ArcoD stream resolution |
+| `/h/web` | ArcoD browser test page |
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
@@ -61,6 +66,7 @@ The default addon at `/` remains Monochrome-only. Alternative sources are expose
 | `/f` | Instable |
 | `/g` | NetEase |
 | `/h` | ArcoD |
+| `/h/web` | ArcoD browser test page |
 | `/i` | Soundfean |
 | `/j` | Audius original FLAC |
 | `/k` | Internet Archive FLAC |

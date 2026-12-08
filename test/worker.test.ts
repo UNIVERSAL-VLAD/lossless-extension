@@ -152,6 +152,20 @@ test("NetEase browser page uses isolated NetEase search and stream routes", asyn
   assert.doesNotMatch(html, /xhr\('\/stream\//);
 });
 
+test("ArcoD browser page uses isolated ArcoD search and stream routes", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/h/web"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
+  assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
+  const html = await response.text();
+  assert.match(html, /Echo Music · ArcoD FLAC/);
+  assert.match(html, /Search and stream music from ArcoD/);
+  assert.match(html, /xhr\('\/h\/search\?/);
+  assert.match(html, /xhr\('\/h\/stream\//);
+  assert.doesNotMatch(html, /xhr\('\/search\?/);
+  assert.doesNotMatch(html, /xhr\('\/stream\//);
+});
+
 
 test("NetEase stream diagnostics accept raw numeric track IDs", async () => {
   const originalFetch = globalThis.fetch;
