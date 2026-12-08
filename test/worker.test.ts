@@ -76,6 +76,7 @@ test("all provider letter routes expose independent addon manifests", async () =
     ["j", "com.EchoMusic.qobuz.audius", "Audius Original FLAC"],
     ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
     ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
+    ["m", "com.EchoMusic.qobuz.joox", "JOOX FLAC"],
   ] as const;
 
   for (const [letter, id, name] of expected) {
@@ -222,4 +223,75 @@ test("unprefixed addon manifest remains available with the NetEase-primary provi
   const manifest = await response.json() as { id: string; name: string };
   assert.equal(manifest.id, "com.echomusic.lossless");
   assert.equal(manifest.name, "Lossless");
+});
+
+test("JOOX route searches independently and only returns streams with a real FLAC signature", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: URL[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push(url);
+    if (url.hostname === "music-api.gdstudio.xyz") {
+      assert.equal(url.pathname, "/api.php");
+      assert.equal(url.searchParams.get("source"), "joox");
+      if (url.searchParams.get("types") === "search") {
+        assert.equal(url.searchParams.get("name"), "Fly Away TheFatRat");
+        return Response.json([{
+          id: "9gGeMsr0vIq_Hw9qUwIZeA==",
+          name: "Fly Away",
+          artist: ["TheFatRat", "Anjulie"],
+          album: "Fly Away",
+        }]);
+      }
+      assert.equal(url.searchParams.get("types"), "url");
+      assert.equal(url.searchParams.get("id"), "9gGeMsr0vIq_Hw9qUwIZeA==");
+      assert.equal(url.searchParams.get("br"), "999");
+      return Response.json({ url: "https://hk.stream.music.joox.com/test.flac?vkey=test", br: 999 });
+    }
+    assert.equal(url.hostname, "hk.stream.music.joox.com");
+    assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+      status: 206,
+      headers: { "Content-Type": "audio/x-flac", "Content-Range": "bytes 0-3/1000" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const search = await worker.fetch(
+      new Request("https://addon.example/m/search?q=Fly%20Away%20TheFatRat&quality=LOSSLESS"),
+      {},
+    );
+    assert.equal(search.status, 200);
+    const results = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; format?: string }> };
+    assert.equal(results.tracks.length, 1);
+    assert.equal(results.tracks[0]?.title, "Fly Away");
+    assert.equal(results.tracks[0]?.artist, "TheFatRat, Anjulie");
+
+    const streamResponse = await worker.fetch(
+      new Request(`https://addon.example/m/stream/${encodeURIComponent(results.tracks[0]!.id)}?quality=LOSSLESS`),
+      {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const stream = await streamResponse.json() as { url: string; format: string; quality: string };
+    assert.equal(stream.format, "flac");
+    assert.equal(stream.quality, "LOSSLESS");
+    assert.match(stream.url, /^https:\/\/hk\.stream\.music\.joox\.com\//);
+    assert.deepEqual(calls.map(url => url.searchParams.get("types")), ["search", "url"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("JOOX browser page uses its isolated search and stream routes", async () => {
+  const response = await worker.fetch(new Request("https://addon.example/m/web"), {});
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
+  assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
+  const html = await response.text();
+  assert.match(html, /Echo Music · JOOX FLAC/);
+  assert.match(html, /Search and stream music from JOOX/);
+  assert.match(html, /xhr\('\/m\/search\?/);
+  assert.match(html, /xhr\('\/m\/stream\//);
+  assert.doesNotMatch(html, /xhr\('\/search\?/);
+  assert.doesNotMatch(html, /xhr\('\/stream\//);
 });
