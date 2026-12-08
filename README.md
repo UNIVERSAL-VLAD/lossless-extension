@@ -24,6 +24,10 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/g/manifest.json` | NetEase manifest |
 | `/g/search?q=...` | NetEase search |
 | `/g/web` | NetEase browser test page |
+| `/h` or `/h/manifest.json` | ArcoD addon manifest |
+| `/h/search?q=...` | ArcoD search |
+| `/h/stream/<id>` | ArcoD stream resolution |
+| `/h/web` | ArcoD browser test page |
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
