@@ -131,6 +131,8 @@ test("all provider letter routes expose independent addon manifests", async () =
     ["h", "com.EchoMusic.qobuz.arcod", "ArcoD"],
     ["i", "com.EchoMusic.qobuz.soundfean", "Soundfean"],
     ["m", "com.EchoMusic.qobuz.joox", "JOOX FLAC"],
+    ["n", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
+    ["o", "com.EchoMusic.qobuz.etree", "Live Music Archive FLAC"],
   ] as const;
 
   for (const [letter, id, name] of expected) {
@@ -145,9 +147,111 @@ test("all provider letter routes expose independent addon manifests", async () =
 });
 
 test("removed unavailable provider routes are no longer registered", async () => {
-  for (const route of ["/a", "/a/manifest.json", "/f", "/f/manifest.json", "/j", "/j/manifest.json", "/k", "/k/manifest.json", "/l", "/l/manifest.json", "/b", "/b/manifest.json", "/d", "/d/manifest.json", "/e", "/e/manifest.json"]) {
+  for (const route of ["/a", "/a/manifest.json", "/f", "/f/manifest.json", "/j", "/j/manifest.json", "/l", "/l/manifest.json", "/b", "/b/manifest.json", "/d", "/d/manifest.json", "/e", "/e/manifest.json"]) {
     const response = await worker.fetch(new Request("https://addon.example" + route), {});
     assert.equal(response.status, 404, route);
+  }
+});
+
+
+test("Internet Archive route returns only verified FLAC streams", async () => {
+  const originalFetch = globalThis.fetch;
+  const calls: URL[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    calls.push(url);
+    if (url.hostname === "archive.org" && url.pathname === "/advancedsearch.php") {
+      assert.match(url.searchParams.get("q") ?? "", /format:flac/);
+      assert.match(url.searchParams.get("q") ?? "", /NOT collection:etree/);
+      return Response.json({ response: { docs: [{
+        identifier: "archive-test-item",
+        title: "Test Album",
+        creator: "Test Artist",
+      }] } });
+    }
+    if (url.hostname === "archive.org" && url.pathname === "/metadata/archive-test-item") {
+      return Response.json({
+        metadata: { title: "Test Album", creator: "Test Artist" },
+        files: [{
+          name: "01 - Test Song.flac",
+          format: "Flac Audio",
+          size: "1000000",
+          length: "180",
+        }],
+      });
+    }
+    assert.equal(url.hostname, "archive.org");
+    assert.equal(url.pathname, "/download/archive-test-item/01%20-%20Test%20Song.flac");
+    assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+      status: 206,
+      headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-3/1000000" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const search = await worker.fetch(
+      new Request("https://addon.example/n/search?q=Test%20Song%20Test%20Artist&quality=lossless"),
+      {},
+    );
+    assert.equal(search.status, 200);
+    const body = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; format: string }> };
+    assert.equal(body.tracks.length, 1);
+    assert.equal(body.tracks[0]?.title, "Test Song");
+    assert.equal(body.tracks[0]?.artist, "Test Artist");
+    assert.equal(body.tracks[0]?.format, "flac");
+
+    const streamResponse = await worker.fetch(
+      new Request("https://addon.example/n/stream/" + encodeURIComponent(body.tracks[0]!.id) + "?quality=lossless"),
+      {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const stream = await streamResponse.json() as { url: string; format: string; quality: string };
+    assert.equal(stream.format, "flac");
+    assert.equal(stream.quality, "LOSSLESS");
+    assert.equal(stream.url, "https://archive.org/download/archive-test-item/01%20-%20Test%20Song.flac");
+    assert.equal(calls.length, 3);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Live Music Archive route scopes searches to the etree collection", async () => {
+  const originalFetch = globalThis.fetch;
+  let query = "";
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    query = url.searchParams.get("q") ?? "";
+    return Response.json({ response: { docs: [] } });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/o/search?q=Grateful%20Dead"),
+      {},
+    );
+    assert.equal(response.status, 200);
+    assert.match(query, /collection:etree/);
+    const body = await response.json() as { tracks: unknown[] };
+    assert.deepEqual(body.tracks, []);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test("Internet Archive browser pages use their own search and stream routes", async () => {
+  for (const [letter, name] of [["n", "Internet Archive"], ["o", "Live Music Archive"]] as const) {
+    const response = await worker.fetch(new Request("https://addon.example/" + letter + "/web"), {});
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get("Content-Type") ?? "", /text\\/html/);
+    assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
+    const html = await response.text();
+    assert.match(html, new RegExp("Echo Music · " + name + " FLAC"));
+    assert.match(html, new RegExp("Search and stream music from " + name));
+    assert.match(html, new RegExp("xhr\\\\('\\/" + letter + "\\\\/search\\\\?"));
+    assert.match(html, new RegExp("xhr\\\\('\\/" + letter + "\\\\/stream\\\\/"));
+    assert.doesNotMatch(html, /xhr\\('\\/search\\?/);
+    assert.doesNotMatch(html, /xhr\\('\\/stream\\//);
   }
 });
 
