@@ -6,6 +6,8 @@ Self-hosted lossless audio addon for Echo Music.
 - NetEase is also available separately at **`/g`** for testing.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 - JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
+- Internet Archive's general FLAC catalog is available separately at **`/n`** and **`/n/web`**.
+- Live Music Archive's etree concert catalog is available separately at **`/o`** and **`/o/web`**. Both Archive routes verify the actual `fLaC` signature before returning a stream.
 
 ## Cloudflare Workers deployment
 
@@ -33,6 +35,14 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/m/search?q=...` | JOOX search |
 | `/m/stream/<id>` | JOOX FLAC stream resolution |
 | `/m/web` | JOOX browser test page |
+| `/n` or `/n/manifest.json` | Internet Archive FLAC addon manifest |
+| `/n/search?q=...` | Internet Archive general FLAC search |
+| `/n/stream/<id>` | Internet Archive verified FLAC stream |
+| `/n/web` | Internet Archive browser test page |
+| `/o` or `/o/manifest.json` | Live Music Archive FLAC addon manifest |
+| `/o/search?q=...` | etree live-concert FLAC search |
+| `/o/stream/<id>` | Live Music Archive verified FLAC stream |
+| `/o/web` | Live Music Archive browser test page |
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
@@ -67,6 +77,10 @@ The default addon at `/` aggregates the five active sources listed above. The sa
 | `/h/web` | ArcoD browser test page |
 | `/i` | Soundfean |
 | `/m` | JOOX FLAC |
+| `/n` | Internet Archive (general FLAC catalog) |
+| `/n/web` | Internet Archive browser test page |
+| `/o` | Live Music Archive (etree FLAC catalog) |
+| `/o/web` | Live Music Archive browser test page |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider.
 
@@ -82,10 +96,11 @@ The following providers were removed from the Worker code and route registry aft
 | Qobuz-DL | Repeated search failures; no usable verified FLAC results in the user's tests. | https://qobuz-dll.foreyou.workers.dev |
 | Instable | Repeated search failures; no usable verified FLAC results in the user's tests. | https://instable.arcod.xyz |
 | Audius | Returned no useful FLAC results for the tested searches; its catalog mainly contains creator uploads. | https://discoveryprovider.audius.co |
-| Internet Archive | Returned no useful FLAC results for the tested searches. | https://archive.org |
 | Jamendo | Returned no useful FLAC results for the tested searches; also required a separate API client ID. | https://www.jamendo.com |
 
 These entries describe the last tested behavior, not a guarantee that the upstream services will remain unavailable forever. They can be reconsidered only after their APIs work reliably and return verifiable FLAC streams.
+
+The two Archive routes are deliberately isolated experiments, not part of the five-source main catalog. Internet Archive has broad archival coverage but inconsistent metadata and relevance; Live Music Archive is restricted to the etree concert collection. They stay out of the default search until live tests confirm useful matches, speed, and stable FLAC playback.
 
 ## Adding a provider
 
