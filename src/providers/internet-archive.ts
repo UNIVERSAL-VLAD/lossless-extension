@@ -105,9 +105,8 @@ export class InternetArchiveProvider implements QobuzProvider {
     const album = firstText(itemMetadata.title) ?? firstText(doc.title);
     const files = metadata.files.filter(isRecord).filter(file => {
       const name = stringValue(file.name);
-      const format = stringValue(file.format) ?? "";
       return !!name && !name.startsWith("__") &&
-        (name.toLowerCase().endsWith(".flac") || /\bflac\b/i.test(format)) &&
+        name.toLowerCase().endsWith(".flac") &&
         Number(file.size ?? 0) > 0;
     });
 
