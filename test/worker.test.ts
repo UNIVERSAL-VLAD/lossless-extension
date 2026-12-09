@@ -18,7 +18,7 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   assert.doesNotMatch(stream.url, /\/audio\//);
 });
 
-test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", async () => {
+test("unprefixed addon aggregates catalog results and streams the selected provider", async () => {
   const originalFetch = globalThis.fetch;
   const requestedHosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -56,7 +56,10 @@ test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", 
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
     assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
-    assert.deepEqual(requestedHosts, ["arcod.xyz", "api.qijieya.cn", "music-api.gdstudio.xyz", "tracks.monochrome.st"]);
+    assert.ok(requestedHosts.includes("arcod.xyz"));
+    assert.ok(requestedHosts.includes("api.qijieya.cn"));
+    assert.ok(requestedHosts.includes("music-api.gdstudio.xyz"));
+    assert.ok(requestedHosts.includes("tracks.monochrome.st"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -64,7 +67,7 @@ test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", 
 
 
 
-test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", async () => {
+test("unprefixed addon includes JOOX results in the aggregated catalog", async () => {
   const originalFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -103,12 +106,10 @@ test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", a
     assert.equal(body.tracks[0]?.title, "Test Track");
     assert.equal(body.tracks[0]?.artist, "Test Artist");
     assert.equal(body.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
-    assert.deepEqual(requested.slice(0, 4), [
-      "arcod.xyzundefined",
-      "api.qijieya.cnundefined",
-      "music-api.gdstudio.xyzsearch",
-      "music-api.gdstudio.xyzpic",
-    ]);
+    assert.ok(requested.includes("arcod.xyzundefined"));
+    assert.ok(requested.includes("api.qijieya.cnundefined"));
+    assert.ok(requested.includes("music-api.gdstudio.xyzsearch"));
+    assert.ok(requested.includes("music-api.gdstudio.xyzpic"));
 
     const streamResponse = await worker.fetch(
       new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
