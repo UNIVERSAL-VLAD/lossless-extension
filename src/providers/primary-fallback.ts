@@ -5,7 +5,7 @@ import { NeteaseProvider } from './netease.js';
 import { JooxProvider } from './joox.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 
-export type TrackSource = 'arcod' | 'catalog' | 'netease' | 'joox' | 'monochrome';
+export type TrackSource = 'arcod' | 'qobuzmirror' | 'netease' | 'joox' | 'monochrome';
 export type TrackCandidate = { source: TrackSource; id: string };
 export type TrackPayload = {
   source: TrackSource;
@@ -21,14 +21,14 @@ export type TrackPayload = {
 /** Aggregates every verified FLAC-capable catalog, then resolves the selected recording from its exact source candidates. */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly arcod: PublicFallbackProvider;
-  private readonly catalog: PublicFallbackProvider;
+  private readonly soundfean: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
   private readonly joox: JooxProvider;
 
   constructor(config: Config) {
     super(config);
     this.arcod = new PublicFallbackProvider(config, 'arcod');
-    this.catalog = new PublicFallbackProvider(config, undefined, ['arcod']);
+    this.soundfean = new PublicFallbackProvider(config, 'qobuzmirror');
     this.netease = new NeteaseProvider(config);
     this.joox = new JooxProvider();
   }
@@ -73,7 +73,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
       try {
         let stream: QobuzStream | null = null;
         if (candidate.source === 'arcod') stream = await this.arcod.getStream(candidate.id, quality, atmos);
-        else if (candidate.source === 'catalog') stream = await this.catalog.getStream(candidate.id, quality, atmos);
+        else if (candidate.source === 'qobuzmirror') stream = await this.soundfean.getStream(candidate.id, quality, atmos);
         else if (candidate.source === 'netease') stream = await this.netease.getStream(candidate.id, quality, atmos);
         else if (candidate.source === 'joox') stream = await this.joox.getStream(candidate.id, quality, atmos);
         else if (candidate.source === 'monochrome') stream = await super.getStream(candidate.id, quality, atmos);
@@ -88,7 +88,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private async searchAllSources(query: string, quality: Quality, atmos: string): Promise<Array<{ track: QobuzTrack; source: TrackSource }>> {
     const sources: Array<{ source: TrackSource; search: () => Promise<QobuzTrack[]> }> = [
       { source: 'arcod', search: () => this.arcod.search(query, quality, atmos) },
-      { source: 'catalog', search: () => this.catalog.search(query, quality, atmos) },
+      { source: 'qobuzmirror', search: () => this.soundfean.search(query, quality, atmos) },
       { source: 'netease', search: () => this.netease.search(query, quality, atmos) },
       { source: 'joox', search: () => this.joox.search(query, quality, atmos) },
       { source: 'monochrome', search: () => super.search(query, quality, atmos) },
@@ -182,7 +182,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
       const validSource = (source: unknown): source is TrackSource =>
-        source === 'arcod' || source === 'catalog' || source === 'netease' || source === 'joox' || source === 'monochrome';
+        source === 'arcod' || source === 'qobuzmirror' || source === 'netease' || source === 'joox' || source === 'monochrome';
       if (!validSource(parsed.source) || typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
@@ -199,7 +199,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
 }
 
 function sourcePriority(source: TrackSource): number {
-  return source === 'arcod' ? 0 : source === 'catalog' ? 1 : source === 'netease' ? 2 : source === 'joox' ? 3 : 4;
+  return source === 'arcod' ? 0 : source === 'qobuzmirror' ? 1 : source === 'netease' ? 2 : source === 'joox' ? 3 : 4;
 }
 
 function sameRecording(a: QobuzTrack, b: QobuzTrack): boolean {
