@@ -3,14 +3,12 @@ import type { QobuzProvider } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
 import { QobuzDlProvider } from './qobuzdl.js';
-import { LastBabeProvider } from './lastbabe.js';
 import { InstableProvider } from './instable.js';
-import { RemoteAddonProvider } from './remote-addon.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 import { JooxProvider } from './joox.js';
 
 export type IsolatedSource =
-  | 'qobuzdl' | 'lastbabe' | 'monochrome' | 'deezer' | 'eljohnzc'
+  | 'qobuzdl' | 'monochrome'
   | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo' | 'joox';
 
 export function createProvider(config: Config): QobuzProvider {
@@ -22,10 +20,7 @@ export function createSourceProvider(config: Config, source: IsolatedSource): Qo
   switch (source) {
     case 'joox': return new JooxProvider();
     case 'qobuzdl': return new QobuzDlProvider(config);
-    case 'lastbabe': return new LastBabeProvider(config);
     case 'monochrome': return new MonochromeProvider(config);
-    case 'deezer': return new RemoteAddonProvider(config, config.deezerBaseUrl);
-    case 'eljohnzc': return new RemoteAddonProvider(config, config.eljohnzcBaseUrl);
     case 'instable': return new InstableProvider(config);
     case 'netease': return new NeteaseProvider(config);
     case 'arcod':
