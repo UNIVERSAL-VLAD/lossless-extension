@@ -6,12 +6,9 @@ export interface Config {
   cacheTtlMs: number;
   idSecret: string;
   provider: "monochrome";
-  apiBaseUrl?: string;
   monochromeBaseUrl?: string;
-  instableBaseUrl?: string;
   qobuzMirrorBaseUrl?: string;
   neteaseBaseUrl?: string;
-  jamendoClientId?: string;
 }
 export type Environment = Record<string, string | undefined>;
 
@@ -30,11 +27,8 @@ export function loadConfig(env: Environment = process.env): Config {
     cacheTtlMs: positiveInt(env, "CACHE_TTL_SECONDS", 300) * 1000,
     idSecret: env.QOBUZ_ID_SECRET ?? "qobuz-EchoMusic-id-secret-v1",
     provider: "monochrome",
-    apiBaseUrl: env.QOBUZ_API_BASE_URL ?? env.QOBUZ_UPSTREAM_BASE_URL ?? "https://qobuz-dll.foreyou.workers.dev",
     monochromeBaseUrl: env.MONOCHROME_BASE_URL ?? "https://tracks.monochrome.st",
-    instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
     qobuzMirrorBaseUrl: env.QOBUZ_MIRROR_BASE_URL ?? "https://soundfean-musics.onrender.com/a",
     neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
-    jamendoClientId: env.JAMENDO_CLIENT_ID,
   };
 }
