@@ -23,6 +23,8 @@ const manifests = {
   arcod: { id: "com.EchoMusic.qobuz.arcod", name: "ArcoD", version: "1.0.0" },
   soundfean: { id: "com.EchoMusic.qobuz.soundfean", name: "Soundfean", version: "1.0.0" },
   joox: { id: "com.EchoMusic.qobuz.joox", name: "JOOX FLAC", version: "1.0.0" },
+  archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
+  etree: { id: "com.EchoMusic.qobuz.etree", name: "Live Music Archive FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -55,6 +57,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   const arcodWebPage = providerWebPage("/h", "ArcoD");
   const jooxWebPage = providerWebPage("/m", "JOOX")
     .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
+  const archiveWebPage = providerWebPage("/n", "Internet Archive")
+    .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
+  const etreeWebPage = providerWebPage("/o", "Live Music Archive")
+    .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
@@ -62,6 +68,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
   get(/^\/m\/web\/?$/, async () => new Response(jooxWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/n\/web\/?$/, async () => new Response(archiveWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/o\/web\/?$/, async () => new Response(etreeWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
 
@@ -296,6 +308,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/h", createSourceProvider(config, "arcod"), manifests.arcod);
   registerAddon("/i", createSourceProvider(config, "qobuzmirror"), manifests.soundfean);
   registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
+  registerAddon("/n", createSourceProvider(config, "archive"), manifests.archive);
+  registerAddon("/o", createSourceProvider(config, "etree"), manifests.etree);
   return routes;
 }
 
