@@ -82,5 +82,6 @@ The default addon at `/` uses the ordered ArcoD → NetEase → JOOX → Monochr
 | `/k` | Internet Archive FLAC |
 | `/l` | Jamendo FLAC |
 | `/m` | JOOX FLAC |
+| `/n` | Muzo Data (YouTube Music + verified FLAC) |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
