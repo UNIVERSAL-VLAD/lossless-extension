@@ -72,7 +72,7 @@ export class MuzoProvider implements QobuzProvider {
     const range = request.headers.get('Range');
     if (range) headers.set('Range', range);
     const upstream = await fetch(this.playUrl(id), {
-      method: request.method, headers, redirect: 'follow', signal: AbortSignal.timeout(30000),
+      method: request.method, headers, redirect: 'follow',
     });
     if (!upstream.ok && upstream.status !== 206) {
       await upstream.body?.cancel();
