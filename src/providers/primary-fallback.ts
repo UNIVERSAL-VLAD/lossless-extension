@@ -36,7 +36,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
     const firstPass = await this.searchAllSources(query, quality, atmos);
     const vocaloidSongs = await this.searchVocaDb(query);
-    const shouldExpand = /[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]/u.test(query) || firstPass.length < 8;
+    const shouldExpand = /[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}]/u.test(query) || vocaloidSongs.length > 0 || firstPass.length < 8;
     const expanded: Array<{ track: QobuzTrack; source: TrackSource; vocaDbId?: number }> = [
       ...firstPass.map(item => ({ ...item })),
     ];
