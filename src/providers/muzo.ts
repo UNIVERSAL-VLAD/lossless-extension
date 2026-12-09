@@ -42,10 +42,7 @@ export class MuzoProvider implements QobuzProvider {
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     const id = this.id(trackId);
     if (!id) return null;
-    const availability = new URL(ROOT + '/stream/lossless');
-    availability.searchParams.set('id', id);
-    const info = await this.request(availability);
-    if (!isRecord(info) || info.available !== true || String(info.format).toLowerCase() !== 'flac') return null;
+    // The byte-range probe below is the final FLAC availability check; it avoids a second paid lookup.
     const response = await fetch(this.playUrl(id), {
       headers: { 'X-API-Key': this.key(), Range: 'bytes=0-3' },
       signal: AbortSignal.timeout(12000),
