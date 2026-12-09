@@ -31,6 +31,13 @@ test("unprefixed addon aggregates catalog results and streams the selected provi
     if (url.hostname === "api.qijieya.cn") return Response.json([]);
     if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
     assert.equal(url.hostname, "tracks.monochrome.st");
+    if (url.pathname === "/track/987654321") {
+      assert.equal(new Headers(arguments[1]?.headers).get("Range"), "bytes=0-3");
+      return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+        status: 206,
+        headers: { "Content-Type": "application/octet-stream", "Content-Range": "bytes 0-3/1000" },
+      });
+    }
     assert.equal(url.pathname, "/search/tracks");
     return Response.json({ tracks: [{
       id: 987654321,
@@ -55,7 +62,15 @@ test("unprefixed addon aggregates catalog results and streams the selected provi
     assert.equal(streamResponse.status, 200);
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
-    assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
+    assert.equal(stream.url, `https://addon.example/audio/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`);
+
+    const audio = await worker.fetch(
+      new Request(stream.url, { headers: { Range: "bytes=0-3" } }),
+      {},
+    );
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal((await audio.arrayBuffer()).byteLength, 4);
     assert.ok(requestedHosts.includes("arcod.xyz"));
     assert.ok(requestedHosts.includes("api.qijieya.cn"));
     assert.ok(requestedHosts.includes("music-api.gdstudio.xyz"));
