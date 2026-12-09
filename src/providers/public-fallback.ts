@@ -9,9 +9,7 @@ const FAST_TIMEOUT_MS = 4500;
 
 export class PublicFallbackProvider implements QobuzProvider {
   private readonly meta = new Map<string, QobuzTrack>();
-  private readonly fastConfig: Config;
   constructor(private readonly config: Config, private readonly isolatedSource?: Source) {
-    this.fastConfig = { ...config, requestTimeoutMs: Math.min(config.requestTimeoutMs, FAST_TIMEOUT_MS), upstreamRetries: 0 };
   }
 
   async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
