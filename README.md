@@ -12,7 +12,8 @@ Self-hosted lossless audio addon for Echo Music.
 
 1. Import this repository in **Cloudflare Dashboard → Workers & Pages**.
 2. Add `QOBUZ_ID_SECRET` under **Settings → Variables and Secrets**.
-3. Add `MUZO_API_KEY` as a Worker secret (required for `/n`).\n4. Deploy with `npm run deploy:worker`.
+3. Add `MUZO_API_KEY` as a Worker secret (required for `/n`).
+4. Deploy with `npm run deploy:worker`.
 
 Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music → Settings → Sources → Add an Addon.
 
