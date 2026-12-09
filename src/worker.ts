@@ -18,15 +18,10 @@ let cachedRoutes: Route[] | undefined;
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
-  qobuzdl: { id: "com.EchoMusic.qobuz.qobuzdl", name: "Qobuz-DL", version: "1.0.0" },
   monochrome: { id: "com.EchoMusic.qobuz.monochrome", name: "Monochrome Lossless", version: "1.0.0" },
-  instable: { id: "com.EchoMusic.qobuz.instable", name: "Instable", version: "1.0.0" },
   netease: { id: "com.EchoMusic.qobuz.netease", name: "NetEase", version: "1.0.0" },
   arcod: { id: "com.EchoMusic.qobuz.arcod", name: "ArcoD", version: "1.0.0" },
   soundfean: { id: "com.EchoMusic.qobuz.soundfean", name: "Soundfean", version: "1.0.0" },
-  audius: { id: "com.EchoMusic.qobuz.audius", name: "Audius Original FLAC", version: "1.0.0" },
-  archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
-  jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
   joox: { id: "com.EchoMusic.qobuz.joox", name: "JOOX FLAC", version: "1.0.0" },
 } as const;
 
@@ -296,15 +291,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
   // ArcoD is primary on the unprefixed addon, followed by NetEase and Monochrome.
   registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
-  registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
   registerAddon("/c", createSourceProvider(config, "monochrome"), manifests.monochrome);
-  registerAddon("/f", createSourceProvider(config, "instable"), manifests.instable);
   registerAddon("/g", createSourceProvider(config, "netease"), manifests.netease);
   registerAddon("/h", createSourceProvider(config, "arcod"), manifests.arcod);
   registerAddon("/i", createSourceProvider(config, "qobuzmirror"), manifests.soundfean);
-  registerAddon("/j", createSourceProvider(config, "audius"), manifests.audius);
-  registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
-  registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
   return routes;
 }
