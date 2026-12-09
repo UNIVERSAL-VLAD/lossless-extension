@@ -592,3 +592,49 @@ test("root addon tries ArcoD first and Muzo as its first fallback", async () => 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("root Muzo audio Range requests do not repeat the FLAC probe", async () => {
+  const originalFetch = globalThis.fetch;
+  let probeCount = 0;
+  let audioRange = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/ytm/search") {
+      return Response.json({ sections: [{ title: "Songs", items: [{
+        type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
+        title: "Monitoring", artists: [{ name: "DECO*27" }], durationSeconds: 177,
+      }] }] });
+    }
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/play") {
+      const range = new Headers(init?.headers).get("Range");
+      if (range === "bytes=0-3") {
+        probeCount++;
+        return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+          status: 206, headers: { "Content-Range": "bytes 0-3/1000000", "Content-Length": "4" },
+        });
+      }
+      audioRange = range ?? "";
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206, headers: { "Content-Range": "bytes 100-103/1000000", "Content-Length": "4", "Accept-Ranges": "bytes" },
+      });
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const search = await worker.fetch(new Request("https://addon.example/search?q=Monitoring"), { MUZO_API_KEY: "test-muzo-key" });
+    const body = await search.json() as { tracks: Array<{ id: string }> };
+    const id = body.tracks[0]!.id;
+    const stream = await worker.fetch(new Request("https://addon.example/stream/" + encodeURIComponent(id)), { MUZO_API_KEY: "test-muzo-key" });
+    assert.equal(stream.status, 200);
+    assert.equal(probeCount, 1, "one FLAC probe during stream resolution");
+    const rendition = await stream.json() as { url: string };
+    const audio = await worker.fetch(new Request(rendition.url, { headers: { Range: "bytes=100-103" } }), { MUZO_API_KEY: "test-muzo-key" });
+    assert.equal(audio.status, 206);
+    assert.equal(probeCount, 1, "audio proxy must not probe FLAC again");
+    assert.equal(audioRange, "bytes=100-103");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
