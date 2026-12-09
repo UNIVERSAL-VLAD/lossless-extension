@@ -7,6 +7,7 @@ import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
 import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
+import { MuzoProvider } from "./providers/muzo.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
@@ -31,6 +32,7 @@ const manifests = {
   archive: { id: "com.EchoMusic.qobuz.archive", name: "Internet Archive FLAC", version: "1.0.0" },
   jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
   joox: { id: "com.EchoMusic.qobuz.joox", name: "JOOX FLAC", version: "1.0.0" },
+  muzo: { id: "com.EchoMusic.qobuz.muzo", name: "Muzo Data FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -63,6 +65,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   const arcodWebPage = providerWebPage("/h", "ArcoD");
   const jooxWebPage = providerWebPage("/m", "JOOX")
     .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
+  const muzoWebPage = providerWebPage("/n", "Muzo Data");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
@@ -70,6 +73,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
   get(/^\/m\/web\/?$/, async () => new Response(jooxWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/n\/web\/?$/, async () => new Response(muzoWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
 
@@ -141,6 +147,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
+        if (provider instanceof MuzoProvider) {
+          const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
+          return json({ ...rendition, url: audioUrl.toString() });
+        }
         if (provider instanceof MonochromeProvider) {
           const streamHost = new URL(rendition.url).hostname.toLowerCase();
           const monochromeHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname.toLowerCase();
@@ -160,6 +170,18 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         throw new AppError(502, "Provider returned a stream that cannot be played", true, "STREAM_RENDITION_INVALID", { stage: "stream_validation" });
       }
     });
+
+    if (provider instanceof MuzoProvider) {
+      get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (_params, [rawId], request) => {
+        const id = decodeURIComponent(rawId ?? "");
+        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+          throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "muzo_audio_id" });
+        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        if (!upstreamId || !upstreamId.startsWith("muzo:"))
+          throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "muzo_audio_id" });
+        return provider.fetchAudio(upstreamId, request);
+      });
+    }
 
     if (provider instanceof MonochromeProvider || provider instanceof PrimaryFallbackProvider) {
       if (provider instanceof MonochromeProvider && !(provider instanceof PrimaryFallbackProvider)) {
@@ -312,6 +334,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
   registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
+  registerAddon("/n", createSourceProvider(config, "muzo"), manifests.muzo);
   return routes;
 }
 
