@@ -92,85 +92,93 @@ function arcodPayload(items: Array<Record<string, unknown>>) {
   return { data: { tracks: { items } } };
 }
 
-test('primary search prefers ArcoD and does not query fallback catalogs when it has results', async () => {
+test('primary search aggregates tracks from every active lossless catalog', async () => {
   const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
+  const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
-    hosts.push(url.hostname);
-    assert.equal(url.hostname, 'arcod.xyz');
-    assert.equal(url.pathname, '/api/search');
-    return Response.json(arcodPayload([{
-      id: 1068442,
-      title: 'One More Time',
-      performer: { name: 'Daft Punk' },
-      album: { title: 'Discovery' },
-      duration: 320,
-      maximum_bit_depth: 24,
+    calls.push(url.hostname);
+    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([{
+      id: 1068442, title: 'One More Time', performer: { name: 'Daft Punk' },
+      album: { title: 'Discovery' }, duration: 320, maximum_bit_depth: 24,
     }]));
+    if (url.hostname === 'api.qijieya.cn') return Response.json([{ id: '123456', name: 'Numb', artist: 'Linkin Park', duration: 185 }]);
+    if (url.hostname === 'music-api.gdstudio.xyz') {
+      if (url.searchParams.get('types') === 'search') return Response.json([{
+        id: 'joox-track-123', name: 'Fly Away', artist: ['TheFatRat'], play_duration: 214,
+      }]);
+      if (url.searchParams.get('types') === 'pic') return Response.json({});
+    }
+    if (url.hostname === 'tracks.monochrome.st') return Response.json({ tracks: [{ id: 'mono-123', title: 'Fallback track', artistNames: ['Test Artist'], duration: 200000 }] });
+    if (url.hostname === 'vocadb.net') return Response.json({ items: [] });
+    if (url.hostname === 'discoveryprovider.audius.co') return Response.json({ data: [] });
+    if (url.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
+    if (url.hostname === 'soundfean-musics.onrender.com') return Response.json({ tracks: [] });
+    if (url.hostname === 'qobuz-dll.foreyou.workers.dev' || url.hostname === 'instable.arcod.xyz')
+      return Response.json({ tracks: [] });
+    throw new Error('Unexpected upstream ' + url.hostname);
   }) as typeof fetch;
 
   try {
     const provider = new PrimaryFallbackProvider(loadConfig({}));
-    const tracks = await provider.search('Daft Punk', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'One More Time');
-    assert.equal(tracks[0]?.format, 'flac');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'arcod');
-    assert.deepEqual(hosts, ['arcod.xyz']);
+    const tracks = await provider.search('music discovery test', 'LOSSLESS', 'auto');
+    const titles = tracks.map(track => track.title);
+    assert.ok(titles.includes('One More Time'));
+    assert.ok(titles.includes('Numb'));
+    assert.ok(titles.includes('Fly Away'));
+    assert.ok(titles.includes('Fallback track'));
+    assert.ok(calls.includes('arcod.xyz'));
+    assert.ok(calls.includes('api.qijieya.cn'));
+    assert.ok(calls.includes('music-api.gdstudio.xyz'));
+    assert.ok(calls.includes('tracks.monochrome.st'));
+    assert.ok(calls.includes('qobuz-dll.foreyou.workers.dev'));
+    assert.ok(calls.includes('instable.arcod.xyz'));
+    assert.ok(calls.includes('soundfean-musics.onrender.com'));
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('primary search uses NetEase when ArcoD has no results', async () => {
+test('VocaDB expands Japanese and romanized Vocaloid names before searching audio catalogs', async () => {
   const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
+  const searched: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
-    assert.equal(url.hostname, 'api.qijieya.cn');
-    assert.equal(url.searchParams.get('type'), 'search');
-    return Response.json([{ id: '123456', name: 'Numb', artist: 'Linkin Park', duration: 185 }]);
-  }) as typeof fetch;
-
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig({}));
-    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Numb');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'netease');
-    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('primary search uses Monochrome only after ArcoD and NetEase return no results', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
+    if (url.hostname === 'vocadb.net') {
+      return Response.json({ items: [{
+        id: 7788,
+        name: 'オーバーライド',
+        defaultName: 'オーバーライド',
+        additionalNames: 'Override',
+        artistString: '吉田夜世',
+      }] });
+    }
+    if (url.hostname === 'arcod.xyz') {
+      const q = url.searchParams.get('q') ?? '';
+      searched.push(q);
+      return Response.json(arcodPayload(q.includes('Override') ? [{
+        id: 778899, title: 'Override', performer: { name: '吉田夜世' },
+        album: { title: 'Override' }, duration: 139, maximum_bit_depth: 16,
+      }] : []));
+    }
     if (url.hostname === 'api.qijieya.cn') return Response.json([]);
     if (url.hostname === 'music-api.gdstudio.xyz') return Response.json([]);
-    assert.equal(url.hostname, 'tracks.monochrome.st');
-    assert.equal(url.pathname, '/search/tracks');
-    return Response.json({ tracks: [{ id: 987654321, title: 'Fallback track', artistNames: ['Test Artist'] }] });
+    if (url.hostname === 'tracks.monochrome.st') return Response.json({ tracks: [] });
+    if (url.hostname === 'discoveryprovider.audius.co') return Response.json({ data: [] });
+    if (url.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
+    if (url.hostname === 'soundfean-musics.onrender.com') return Response.json({ tracks: [] });
+    if (url.hostname === 'qobuz-dll.foreyou.workers.dev' || url.hostname === 'instable.arcod.xyz')
+      return Response.json({ tracks: [] });
+    throw new Error('Unexpected upstream ' + url.hostname);
   }) as typeof fetch;
 
   try {
     const provider = new PrimaryFallbackProvider(loadConfig({}));
-    const tracks = await provider.search('Fallback track', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Fallback track');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'monochrome');
-    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn', 'music-api.gdstudio.xyz', 'tracks.monochrome.st']);
+    const tracks = await provider.search('オーバーライド', 'LOSSLESS', 'auto');
+    assert.ok(searched.some(query => query.includes('Override')));
+    assert.ok(tracks.some(track => track.title === 'Override'));
+    const payload = JSON.parse(Buffer.from(tracks.find(track => track.title === 'Override')!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.vocaDbId, 7788);
   } finally {
     globalThis.fetch = originalFetch;
   }

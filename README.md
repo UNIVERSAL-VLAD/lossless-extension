@@ -2,7 +2,7 @@
 
 Self-hosted lossless audio addon for Echo Music.
 
-- The normal addon route (`/`) uses **ArcoD first**, then **NetEase**, then **JOOX**, with **Monochrome as the final fallback**.
+- The normal addon route (`/`) **aggregates search results** from ArcoD, Qobuz-DL, Instable, Soundfean/Qobuz mirror, Audius, Internet Archive, Jamendo, NetEase, JOOX, and Monochrome. Matching recordings are grouped while retaining their playable source IDs.
 - NetEase is also available separately at **`/g`** for testing.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 - JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
@@ -19,7 +19,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 
 | URL | Purpose |
 |---|---|
-| `/` | Main addon: ArcoD → NetEase → JOOX → Monochrome fallback |
+| `/` | Aggregated multi-source search and source-aware FLAC stream resolution |
 | `/manifest.json` | Main addon manifest |
 | `/g` or `/g/` | NetEase test manifest |
 | `/g/manifest.json` | NetEase manifest |
@@ -36,7 +36,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
-ArcoD is the primary source on `/`. If its search or stream is unavailable, the addon tries NetEase, then JOOX; Monochrome is the final fallback. Stream fallbacks require a matching title, artist, and compatible duration (or matching ISRC) to avoid substituting a different recording. NetEase uses the configured Meting-compatible API and is also exposed independently at `/g`.
+The `/` search now queries all verified FLAC-capable catalogs concurrently instead of stopping at the first provider with results. It merges duplicate recordings and preserves each provider candidate so playback can try the available sources for the selected recording. The catalog search includes ArcoD, Qobuz-DL, Instable, Soundfean/Qobuz mirror, Audius, Internet Archive, Jamendo (when `JAMENDO_CLIENT_ID` is configured), NetEase, JOOX, and Monochrome. Japanese/Vocaloid searches are additionally expanded with title, alias, and artist metadata from the public VocaDB API; VocaDB supplies metadata only and never contributes an audio stream. OTOTOY and mora are not included as audio providers because full downloads are purchase-gated and no suitable public streaming API has been confirmed. Every stream provider must still return a playable result, and sources that support it are checked for a real FLAC signature before playback.
 
 ## Development and tests
 
@@ -57,7 +57,7 @@ This community-maintained addon depends on third-party upstream providers. Users
 
 ## Isolated provider addons
 
-The default addon at `/` uses the ordered ArcoD → NetEase → JOOX → Monochrome fallback chain. Other providers remain exposed independently:
+The default addon at `/` aggregates the verified catalogs listed above. Other providers remain exposed independently:
 
 | Route | Provider |
 |---|---|
@@ -77,3 +77,7 @@ The default addon at `/` uses the ordered ArcoD → NetEase → JOOX → Monochr
 | `/m` | JOOX FLAC |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
+
+## Adding a provider
+
+A new provider is not considered integrated merely because it has an isolated letter route. Every new audio provider must also be registered in the main aggregated search (PrimaryFallbackProvider.searchAllSources), assigned a playback priority (sourcePriority), added to source-aware stream resolution (getStream), and covered by aggregation and playback tests. Only providers that can supply a verified lossless stream should enter the default playable catalog. Metadata-only databases such as VocaDB may expand searches, but must never be represented as audio sources.
