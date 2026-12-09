@@ -18,7 +18,7 @@ export type TrackPayload = {
   vocaDbId?: number;
 };
 
-/** Aggregates every verified FLAC-capable catalog, then resolves the selected recording from its exact source candidates. */
+/** Aggregates the active audio sources, then resolves the selected recording from its exact source candidates. */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly arcod: PublicFallbackProvider;
   private readonly soundfean: PublicFallbackProvider;
@@ -79,7 +79,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         else if (candidate.source === 'monochrome') stream = await super.getStream(candidate.id, quality, atmos);
         if (stream) return stream;
       } catch {
-        // A provider failure must not hide valid candidates from other catalogs.
+        // A provider failure must not hide valid candidates from other sources.
       }
     }
     return null;
