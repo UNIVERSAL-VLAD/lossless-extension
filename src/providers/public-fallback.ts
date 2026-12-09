@@ -15,7 +15,7 @@ export class PublicFallbackProvider implements QobuzProvider {
   private readonly qobuzDl: QobuzDlProvider;
   private readonly instable: InstableProvider;
 
-  constructor(private readonly config: Config, private readonly isolatedSource?: Source) {
+  constructor(private readonly config: Config, private readonly isolatedSource?: Source, private readonly excludedSources: Source[] = []) {
     this.fastConfig = { ...config, requestTimeoutMs: Math.min(config.requestTimeoutMs, FAST_TIMEOUT_MS), upstreamRetries: 0 };
     this.qobuzDl = new QobuzDlProvider(this.fastConfig);
     this.instable = new InstableProvider(this.fastConfig);
@@ -88,7 +88,7 @@ export class PublicFallbackProvider implements QobuzProvider {
       { source: 'archive', search: () => this.archiveSearch(query) },
       { source: 'jamendo', search: () => this.jamendoSearch(query) },
     ];
-    const results = await Promise.all(sources.filter(item => this.isolatedSource ? item.source === this.isolatedSource : item.source !== skipSource).map(async item => {
+    const results = await Promise.all(sources.filter(item => this.isolatedSource ? item.source === this.isolatedSource : item.source !== skipSource && !this.excludedSources.includes(item.source)).map(async item => {
       try {
         const tracks = await withTimeout(item.search(), FAST_TIMEOUT_MS);
         diagnostics.push({ source: item.source, stage: 'search', result: tracks.length ? 'success' : 'empty', count: tracks.length, code: tracks.length ? 'SEARCH_OK' : 'NO_RESULTS' });
