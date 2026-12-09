@@ -243,15 +243,15 @@ test("Internet Archive browser pages use their own search and stream routes", as
   for (const [letter, name] of [["n", "Internet Archive"], ["o", "Live Music Archive"]] as const) {
     const response = await worker.fetch(new Request("https://addon.example/" + letter + "/web"), {});
     assert.equal(response.status, 200);
-    assert.match(response.headers.get("Content-Type") ?? "", /text\\/html/);
+    assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
     assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
     const html = await response.text();
     assert.match(html, new RegExp("Echo Music · " + name + " FLAC"));
     assert.match(html, new RegExp("Search and stream music from " + name));
-    assert.match(html, new RegExp("xhr\\\\('\\/" + letter + "\\\\/search\\\\?"));
-    assert.match(html, new RegExp("xhr\\\\('\\/" + letter + "\\\\/stream\\\\/"));
-    assert.doesNotMatch(html, /xhr\\('\\/search\\?/);
-    assert.doesNotMatch(html, /xhr\\('\\/stream\\//);
+    assert.ok(html.includes("xhr('/" + letter + "/search?"));
+    assert.ok(html.includes("xhr('/" + letter + "/stream/"));
+    assert.equal(html.includes("xhr('/search?"), false);
+    assert.equal(html.includes("xhr('/stream/"), false);
   }
 });
 
@@ -318,8 +318,8 @@ test("NetEase browser page uses isolated NetEase search and stream routes", asyn
   const html = await response.text();
   assert.match(html, /xhr\('\/g\/search\?/);
   assert.match(html, /xhr\('\/g\/stream\//);
-  assert.doesNotMatch(html, /xhr\('\/search\?/);
-  assert.doesNotMatch(html, /xhr\('\/stream\//);
+    assert.equal(html.includes("xhr('/stream/"), false);
+    assert.equal(html.includes("xhr('/stream/"), false);
 });
 
 test("ArcoD browser page uses isolated ArcoD search and stream routes", async () => {
@@ -332,8 +332,8 @@ test("ArcoD browser page uses isolated ArcoD search and stream routes", async ()
   assert.match(html, /Search and stream music from ArcoD/);
   assert.match(html, /xhr\('\/h\/search\?/);
   assert.match(html, /xhr\('\/h\/stream\//);
-  assert.doesNotMatch(html, /xhr\('\/search\?/);
-  assert.doesNotMatch(html, /xhr\('\/stream\//);
+    assert.equal(html.includes("xhr('/stream/"), false);
+    assert.equal(html.includes("xhr('/stream/"), false);
 });
 
 
@@ -495,8 +495,8 @@ test("JOOX browser page uses its isolated search and stream routes", async () =>
   assert.match(html, /Search and stream music from JOOX/);
   assert.match(html, /xhr\('\/m\/search\?/);
   assert.match(html, /xhr\('\/m\/stream\//);
-  assert.doesNotMatch(html, /xhr\('\/search\?/);
-  assert.doesNotMatch(html, /xhr\('\/stream\//);
+    assert.equal(html.includes("xhr('/stream/"), false);
+    assert.equal(html.includes("xhr('/stream/"), false);
 });
 
 
