@@ -146,9 +146,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           const monochromeHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname.toLowerCase();
           const isNetEaseCdn = streamHost === "music.126.net" || streamHost.endsWith(".music.126.net");
 
-          // ArcoD and Monochrome streams are returned directly. NetEase keeps
-          // the range-safe Worker proxy used by its CDN.
-          if (streamHost === monochromeHost || !(provider instanceof PrimaryFallbackProvider) || !isNetEaseCdn)
+          // Keep ArcoD direct, but proxy Monochrome and NetEase through the
+          // Worker so the audio response has a browser-compatible MIME type
+          // and preserves byte-range requests.
+          const isMonochromeStream = streamHost === monochromeHost;
+          if (!(provider instanceof PrimaryFallbackProvider) || (!isMonochromeStream && !isNetEaseCdn))
             return json(rendition);
 
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
