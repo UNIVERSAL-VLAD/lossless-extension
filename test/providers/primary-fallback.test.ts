@@ -159,8 +159,6 @@ test('VocaDB expands Japanese and romanized Vocaloid names before searching audi
     if (url.hostname === 'music-api.gdstudio.xyz') return Response.json([]);
     if (url.hostname === 'tracks.monochrome.st') return Response.json({ tracks: [] });
     if (url.hostname === 'soundfean-musics.onrender.com') return Response.json({ tracks: [] });
-    if (url.hostname === 'qobuz-dll.foreyou.workers.dev' || url.hostname === 'instable.arcod.xyz')
-      return Response.json({ tracks: [] });
     throw new Error('Unexpected upstream ' + url.hostname);
   }) as typeof fetch;
 
