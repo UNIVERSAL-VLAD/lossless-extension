@@ -212,10 +212,6 @@ function sameRecording(a: QobuzTrack, b: QobuzTrack): boolean {
   return a.duration === undefined || b.duration === undefined || Math.abs(a.duration - b.duration) <= 8;
 }
 
-function normalizeIsrc(value?: string): string {
-  return (value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
 }
