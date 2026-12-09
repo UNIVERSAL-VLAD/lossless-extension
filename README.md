@@ -5,7 +5,7 @@ Self-hosted lossless audio addon for Echo Music.
 - The normal addon route (`/`) uses **ArcoD first**, then **NetEase**, then **JOOX**, with **Monochrome as the final fallback**.
 - NetEase is also available separately at **`/g`** for testing.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
-- JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
+- JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.\n- Muzo Data is available separately at **`/n`**, with its own browser test page at **`/n/web`**. It searches YouTube Music, checks FLAC availability, verifies the `fLaC` signature, and proxies authenticated Range requests without exposing the API key.
 
 ## Cloudflare Workers deployment
 
@@ -31,7 +31,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/h/web` | ArcoD browser test page |
 | `/m` or `/m/manifest.json` | JOOX addon manifest |
 | `/m/search?q=...` | JOOX search |
-| `/m/stream/<id>` | JOOX FLAC stream resolution |
+| `/m/stream/<id>` | JOOX FLAC stream resolution |\n| `/n` or `/n/manifest.json` | Muzo Data addon manifest |\n| `/n/search?q=...` | Muzo Data YouTube Music search |\n| `/n/stream/<id>` | Verified Muzo FLAC stream resolution |\n| `/n/audio/<id>` | Authenticated, Range-aware FLAC proxy |\n| `/n/web` | Muzo Data browser test page |
 | `/m/web` | JOOX browser test page |
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
