@@ -123,8 +123,14 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     } catch { return null; }
   }
 
+  isMuzoTrack(trackId: string): boolean {
+    return this.decodeTrack(trackId)?.source === 'muzo';
+  }
+
   async fetchMuzoAudio(trackId: string, request: Request): Promise<Response> {
-    return this.muzo.fetchAudio(trackId, request);
+    const payload = this.decodeTrack(trackId);
+    if (!payload || payload.source !== 'muzo') return new Response('Not found', { status: 404 });
+    return this.muzo.fetchAudio(payload.id, request);
   }
 
   private wrapTrack(track: QobuzTrack, source: TrackPayload['source']): QobuzTrack {
