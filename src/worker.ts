@@ -283,6 +283,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "audio_id" });
 
+        // Muzo audio is verified during /stream. Avoid probing it again for every Range request.
+        if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))
+          return provider.fetchMuzoAudio(upstreamId, request);
+
         const quality = parseQuality(params.get("quality") ?? undefined);
         const stream = await provider.getStream(upstreamId, quality, "auto");
         if (!stream) throw notFound("track not available");
@@ -290,8 +294,6 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
         const isMonochromeHost = sourceUrl.hostname === configuredHost;
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
-        const isMuzoStream = provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId);
-        if (isMuzoStream) return provider.fetchMuzoAudio(upstreamId, request);
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn)))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
