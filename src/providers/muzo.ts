@@ -22,12 +22,14 @@ export class MuzoProvider implements QobuzProvider {
     }
     const seen = new Set<string>();
     return rows.flatMap(row => {
+      const subtitle = stringValue(row.subtitle);
+      if (isVideoResult(row, subtitle)) return [];
       const id = stringValue(row.videoId) ?? stringValue(row.id);
       const title = stringValue(row.title);
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
       seen.add(id);
       const artists = Array.isArray(row.artists) ? row.artists : row.artist;
-      const artist = artistNames(artists) ?? stringValue(row.subtitle)?.replace(/^Song\\s*[•·]\\s*/i, '').split(/[•·]/)[0]?.trim();
+      const artist = artistNames(artists) ?? subtitle?.replace(/^Song\\s*[•·]\\s*/i, '').split(/[•·]/)[0]?.trim();
       const duration = Number(row.durationSeconds);
       const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
       const artworkURL = thumbs.filter(isRecord).map(x => stringValue(x.url)).find((x): x is string => !!x && safeHttps(x));
@@ -105,6 +107,14 @@ export class MuzoProvider implements QobuzProvider {
     if (!response.ok) throw new Error('MUZO_API_HTTP_' + response.status);
     return response.json();
   }
+}
+
+function isVideoResult(row: Row, subtitle?: string): boolean {
+  const labels = [row.type, row.resultType, row.itemType, row.category]
+    .filter((value): value is string => typeof value === 'string')
+    .map(value => value.trim().toLowerCase());
+  return labels.some(value => value === 'video' || value.includes('video')) ||
+    subtitle?.trim().toLowerCase() === 'video';
 }
 
 function artistNames(value: unknown): string | undefined {

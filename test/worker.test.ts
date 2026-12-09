@@ -498,3 +498,58 @@ test("Muzo searches YouTube Music and only streams verified FLAC through an auth
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Muzo excludes video-only search results and keeps actual song results", async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    assert.equal(url.hostname, "data.kouzu.in");
+    assert.equal(url.pathname, "/api/v1/ytm/search");
+    return Response.json({
+      query: "オーバーライド",
+      topResult: {
+        type: "video",
+        id: "video-result",
+        videoId: "abcdefghijk",
+        title: "オーバーライド - Override",
+        subtitle: "Video",
+      },
+      sections: [{
+        title: "Songs",
+        items: [
+          {
+            type: "song",
+            id: "abcdefghijk",
+            videoId: "abcdefghijk",
+            title: "オーバーライド - Override",
+            subtitle: "Video",
+          },
+          {
+            type: "song",
+            id: "lmnopqrstuv",
+            videoId: "lmnopqrstuv",
+            title: "オーバーライド - Override",
+            subtitle: "Yoshida Yasei",
+            durationSeconds: 138,
+            artists: [{ name: "Yoshida Yasei" }],
+          },
+        ],
+      }],
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/n/search?q=%E3%82%AA%E3%83%BC%E3%83%90%E3%83%BC%E3%83%A9%E3%82%A4%E3%83%89"),
+      { MUZO_API_KEY: "test-muzo-key" },
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { tracks: Array<{ title: string; artist: string }> };
+    assert.equal(body.tracks.length, 1);
+    assert.equal(body.tracks[0]?.title, "オーバーライド - Override");
+    assert.equal(body.tracks[0]?.artist, "Yoshida Yasei");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
