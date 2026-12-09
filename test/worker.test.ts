@@ -553,3 +553,42 @@ test("Muzo excludes video-only search results and keeps actual song results", as
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("root addon tries ArcoD first and Muzo as its first fallback", async () => {
+  const originalFetch = globalThis.fetch;
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    requested.push(url.hostname + url.pathname);
+    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/ytm/search") {
+      assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
+      return Response.json({
+        sections: [{ title: "Songs", items: [{
+          type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
+          title: "Monitoring", artists: [{ name: "DECO*27" }], durationSeconds: 177,
+        }] }],
+      });
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/search?q=Monitoring"),
+      { MUZO_API_KEY: "test-muzo-key" },
+    );
+    assert.equal(response.status, 200);
+    const body = await response.json() as { tracks: Array<{ title: string; artist: string }> };
+    assert.equal(body.tracks.length, 1);
+    assert.equal(body.tracks[0]?.title, "Monitoring");
+    assert.equal(body.tracks[0]?.artist, "DECO*27");
+    assert.deepEqual(requested, [
+      "arcod.xyz/api/search",
+      "data.kouzu.in/api/v1/ytm/search",
+    ]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
