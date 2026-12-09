@@ -3,10 +3,11 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
 import { JooxProvider } from './joox.js';
+import { MuzoProvider } from './muzo.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 
 export type TrackPayload = {
-  source: 'arcod' | 'netease' | 'joox' | 'monochrome';
+  source: 'arcod' | 'muzo' | 'netease' | 'joox' | 'monochrome';
   id: string;
   title: string;
   artist?: string;
@@ -19,12 +20,14 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
   private readonly joox: JooxProvider;
+  private readonly muzo: MuzoProvider;
 
   constructor(config: Config) {
     super(config);
     this.arcod = new PublicFallbackProvider(config, 'arcod');
     this.netease = new NeteaseProvider(config);
     this.joox = new JooxProvider();
+    this.muzo = new MuzoProvider(config.muzoApiKey);
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
@@ -33,6 +36,11 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const tracks = await this.arcod.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'arcod'));
+    } catch { /* Try Muzo before the other fallbacks. */ }
+
+    try {
+      const tracks = await this.muzo.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'muzo'));
     } catch { /* Continue to NetEase. */ }
 
     try {
@@ -53,6 +61,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
     if (payload.source === 'monochrome') return super.getStream(payload.id, quality, atmos);
+    if (payload.source === 'muzo') return this.muzo.getStream(payload.id, quality, atmos);
 
     if (payload.source === 'joox') {
       try {
@@ -73,6 +82,17 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
 
     const query = [payload.title, payload.artist].filter(Boolean).join(' ');
     if (!query) return null;
+
+    if (payload.source === 'arcod') {
+      try {
+        const candidates = await this.muzo.search(query, quality, atmos);
+        const match = selectMonochromeMatch(payload, candidates);
+        if (match) {
+          const stream = await this.muzo.getStream(match.upstreamId, quality, atmos);
+          if (stream) return stream;
+        }
+      } catch { /* Continue to NetEase. */ }
+    }
 
     if (payload.source === 'arcod') {
       try {
@@ -103,6 +123,16 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     } catch { return null; }
   }
 
+  isMuzoTrack(trackId: string): boolean {
+    return this.decodeTrack(trackId)?.source === 'muzo';
+  }
+
+  async fetchMuzoAudio(trackId: string, request: Request): Promise<Response> {
+    const payload = this.decodeTrack(trackId);
+    if (!payload || payload.source !== 'muzo') return new Response('Not found', { status: 404 });
+    return this.muzo.fetchAudio(payload.id, request);
+  }
+
   private wrapTrack(track: QobuzTrack, source: TrackPayload['source']): QobuzTrack {
     const payload: TrackPayload = {
       source,
@@ -122,7 +152,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'arcod' && parsed.source !== 'netease' && parsed.source !== 'joox' && parsed.source !== 'monochrome') ||
+      if ((parsed.source !== 'arcod' && parsed.source !== 'muzo' && parsed.source !== 'netease' && parsed.source !== 'joox' && parsed.source !== 'monochrome') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
