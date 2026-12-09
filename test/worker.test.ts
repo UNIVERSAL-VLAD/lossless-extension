@@ -126,15 +126,10 @@ test("unprefixed addon includes JOOX results in the aggregated catalog", async (
 
 test("all provider letter routes expose independent addon manifests", async () => {
   const expected = [
-    ["a", "com.EchoMusic.qobuz.qobuzdl", "Qobuz-DL"],
     ["c", "com.EchoMusic.qobuz.monochrome", "Monochrome Lossless"],
-    ["f", "com.EchoMusic.qobuz.instable", "Instable"],
     ["g", "com.EchoMusic.qobuz.netease", "NetEase"],
     ["h", "com.EchoMusic.qobuz.arcod", "ArcoD"],
     ["i", "com.EchoMusic.qobuz.soundfean", "Soundfean"],
-    ["j", "com.EchoMusic.qobuz.audius", "Audius Original FLAC"],
-    ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
-    ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
     ["m", "com.EchoMusic.qobuz.joox", "JOOX FLAC"],
   ] as const;
 
@@ -150,7 +145,7 @@ test("all provider letter routes expose independent addon manifests", async () =
 });
 
 test("removed unavailable provider routes are no longer registered", async () => {
-  for (const route of ["/b", "/b/manifest.json", "/d", "/d/manifest.json", "/e", "/e/manifest.json"]) {
+  for (const route of ["/a", "/a/manifest.json", "/f", "/f/manifest.json", "/j", "/j/manifest.json", "/k", "/k/manifest.json", "/l", "/l/manifest.json", "/b", "/b/manifest.json", "/d", "/d/manifest.json", "/e", "/e/manifest.json"]) {
     const response = await worker.fetch(new Request("https://addon.example" + route), {});
     assert.equal(response.status, 404, route);
   }
