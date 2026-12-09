@@ -147,7 +147,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
-        if (provider instanceof MuzoProvider) {
+        if (provider instanceof MuzoProvider || (provider instanceof PrimaryFallbackProvider && upstreamId.startsWith('muzo:'))) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           return json({ ...rendition, url: audioUrl.toString() });
         }
@@ -171,7 +171,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       }
     });
 
-    if (provider instanceof MuzoProvider) {
+    if (provider instanceof MuzoProvider || provider instanceof PrimaryFallbackProvider) {
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (_params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
@@ -179,7 +179,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
         if (!upstreamId || !upstreamId.startsWith("muzo:"))
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "muzo_audio_id" });
-        return provider.fetchAudio(upstreamId, request);
+        if (provider instanceof MuzoProvider) return provider.fetchAudio(upstreamId, request);
+        return provider.fetchMuzoAudio(upstreamId, request);
       });
     }
 
@@ -289,6 +290,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
         const isMonochromeHost = sourceUrl.hostname === configuredHost;
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
+        const isMuzoStream = provider instanceof PrimaryFallbackProvider && upstreamId.startsWith("muzo:");
+        if (isMuzoStream) return provider.fetchMuzoAudio(upstreamId, request);
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn)))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
@@ -319,7 +322,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
-  // ArcoD is primary on the unprefixed addon, followed by NetEase and Monochrome.
+  // ArcoD is primary on the unprefixed addon, followed by Muzo, NetEase, JOOX, and Monochrome.
   registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
   registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
   registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
