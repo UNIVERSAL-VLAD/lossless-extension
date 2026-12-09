@@ -7,7 +7,7 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   const id = normalizeTrack({ upstreamId: "123456789", title: "Test track" }).id;
   const response = await worker.fetch(
     new Request(`https://addon.example/c/stream/${encodeURIComponent(id)}?quality=lossless`),
-    {},
+    { MUZO_API_KEY: "test-muzo-key" },
   );
 
   assert.equal(response.status, 200);
