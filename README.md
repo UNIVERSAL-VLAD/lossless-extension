@@ -77,3 +77,7 @@ The default addon at `/` aggregates the verified catalogs listed above. Other pr
 | `/m` | JOOX FLAC |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
+
+## Adding a provider
+
+A new provider is not considered integrated merely because it has an isolated letter route. Every new audio provider must also be registered in the main aggregated search (PrimaryFallbackProvider.searchAllSources), assigned a playback priority (sourcePriority), added to source-aware stream resolution (getStream), and covered by aggregation and playback tests. Only providers that can supply a verified lossless stream should enter the default playable catalog. Metadata-only databases such as VocaDB may expand searches, but must never be represented as audio sources.
