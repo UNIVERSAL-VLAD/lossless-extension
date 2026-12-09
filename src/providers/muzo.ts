@@ -1,0 +1,130 @@
+import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
+
+const ROOT = 'https://data.kouzu.in/api/v1';
+const FLAC = [0x66, 0x4c, 0x61, 0x43];
+
+type Row = Record<string, unknown>;
+
+export class MuzoProvider implements QobuzProvider {
+  constructor(private readonly apiKey?: string) {}
+
+  async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
+    const url = new URL(ROOT + '/ytm/search');
+    url.searchParams.set('q', query);
+    url.searchParams.set('filter', 'all');
+    const body = await this.request(url);
+    if (!isRecord(body) || !Array.isArray(body.sections)) throw new Error('MUZO_SEARCH_INVALID_RESPONSE');
+    const rows: Row[] = [];
+    if (isRecord(body.topResult) && body.topResult.type === 'song') rows.push(body.topResult);
+    for (const section of body.sections) {
+      if (isRecord(section) && Array.isArray(section.items))
+        for (const item of section.items) if (isRecord(item) && item.type === 'song') rows.push(item);
+    }
+    const seen = new Set<string>();
+    return rows.flatMap(row => {
+      const id = stringValue(row.videoId) ?? stringValue(row.id);
+      const title = stringValue(row.title);
+      if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
+      seen.add(id);
+      const artists = Array.isArray(row.artists) ? row.artists : row.artist;
+      const artist = artistNames(artists) ?? stringValue(row.subtitle)?.replace(/^Song\\s*[•·]\\s*/i, '').split(/[•·]/)[0]?.trim();
+      const duration = Number(row.durationSeconds);
+      const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
+      const artworkURL = thumbs.filter(isRecord).map(x => stringValue(x.url)).find((x): x is string => !!x && safeHttps(x));
+      return [{
+        upstreamId: 'muzo:' + id, title, artist: artist || undefined,
+        duration: Number.isFinite(duration) && duration > 0 ? duration : parseDuration(row.duration),
+        artworkURL, format: 'flac', audioQuality: 'LOSSLESS',
+      }];
+    });
+  }
+
+  async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
+    const id = this.id(trackId);
+    if (!id) return null;
+    // The byte-range probe below is the final FLAC availability check; it avoids a second paid lookup.
+    const response = await fetch(this.playUrl(id), {
+      headers: { 'X-API-Key': this.key(), Range: 'bytes=0-3' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok && response.status !== 206) { await response.body?.cancel(); return null; }
+    const reader = response.body?.getReader();
+    if (!reader) return null;
+    const bytes: number[] = [];
+    try {
+      while (bytes.length < 4) {
+        const part = await reader.read();
+        if (part.done) break;
+        for (const byte of part.value) { bytes.push(byte); if (bytes.length === 4) break; }
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
+    if (bytes.length !== 4 || !FLAC.every((b, i) => bytes[i] === b)) return null;
+    return { url: this.playUrl(id).toString(), format: 'flac', codec: 'flac', container: 'flac',
+      quality: 'LOSSLESS', manifest: 'none', encrypted: false };
+  }
+
+  async fetchAudio(trackId: string, request: Request): Promise<Response> {
+    const id = this.id(trackId);
+    if (!id) return new Response('Not found', { status: 404 });
+    const headers = new Headers({ 'X-API-Key': this.key() });
+    const range = request.headers.get('Range');
+    if (range) headers.set('Range', range);
+    const upstream = await fetch(this.playUrl(id), {
+      method: request.method, headers, redirect: 'follow', signal: AbortSignal.timeout(30000),
+    });
+    if (!upstream.ok && upstream.status !== 206) {
+      await upstream.body?.cancel();
+      return Response.json({ error: 'Muzo FLAC stream unavailable', upstreamStatus: upstream.status }, { status: 502 });
+    }
+    const responseHeaders = new Headers({
+      'Content-Type': 'audio/flac', 'Accept-Ranges': upstream.headers.get('Accept-Ranges') ?? 'bytes',
+      'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
+      'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
+    });
+    for (const name of ['Content-Length', 'Content-Range', 'ETag', 'Last-Modified'])
+      if (upstream.headers.has(name)) responseHeaders.set(name, upstream.headers.get(name)!);
+    return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
+  }
+
+  private playUrl(id: string): URL {
+    const url = new URL(ROOT + '/stream/play');
+    url.searchParams.set('id', id); url.searchParams.set('format', 'flac');
+    return url;
+  }
+  private id(trackId: string): string | undefined {
+    const id = trackId.startsWith('muzo:') ? trackId.slice(5) : '';
+    return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : undefined;
+  }
+  private key(): string {
+    if (!this.apiKey?.trim()) throw new Error('MUZO_API_KEY_MISSING');
+    return this.apiKey.trim();
+  }
+  private async request(url: URL): Promise<unknown> {
+    const response = await fetch(url, { headers: { 'X-API-Key': this.key(), accept: 'application/json' },
+      signal: AbortSignal.timeout(12000) });
+    if (!response.ok) throw new Error('MUZO_API_HTTP_' + response.status);
+    return response.json();
+  }
+}
+
+function artistNames(value: unknown): string | undefined {
+  if (Array.isArray(value)) {
+    const names = value.map(x => typeof x === 'string' ? x.trim() : isRecord(x) ? stringValue(x.name) : undefined)
+      .filter((x): x is string => !!x);
+    return names.length ? names.join(', ') : undefined;
+  }
+  return isRecord(value) ? stringValue(value.name) : stringValue(value);
+}
+function parseDuration(value: unknown): number | undefined {
+  if (typeof value !== 'string') return undefined;
+  const m = /^(\\d+):(\\d{2})$/.exec(value.trim());
+  return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
+}
+function safeHttps(value: string): boolean {
+  try { return new URL(value).protocol === 'https:'; } catch { return false; }
+}
+function isRecord(value: unknown): value is Row { return typeof value === 'object' && value !== null; }
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' && value.trim() ? value.trim() :
+    typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
+}

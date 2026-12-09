@@ -15,6 +15,7 @@ export interface Config {
   qobuzMirrorBaseUrl?: string;
   neteaseBaseUrl?: string;
   jamendoClientId?: string;
+  muzoApiKey?: string;
 }
 export type Environment = Record<string, string | undefined>;
 
@@ -42,5 +43,6 @@ export function loadConfig(env: Environment = process.env): Config {
     qobuzMirrorBaseUrl: env.QOBUZ_MIRROR_BASE_URL ?? "https://soundfean-musics.onrender.com/a",
     neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
     jamendoClientId: env.JAMENDO_CLIENT_ID,
+    muzoApiKey: env.MUZO_API_KEY,
   };
 }

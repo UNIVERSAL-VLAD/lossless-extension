@@ -7,7 +7,7 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   const id = normalizeTrack({ upstreamId: "123456789", title: "Test track" }).id;
   const response = await worker.fetch(
     new Request(`https://addon.example/c/stream/${encodeURIComponent(id)}?quality=lossless`),
-    {},
+    { MUZO_API_KEY: "test-muzo-key" },
   );
 
   assert.equal(response.status, 200);
@@ -138,6 +138,7 @@ test("all provider letter routes expose independent addon manifests", async () =
     ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
     ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
     ["m", "com.EchoMusic.qobuz.joox", "JOOX FLAC"],
+    ["n", "com.EchoMusic.qobuz.muzo", "Muzo Data FLAC"],
   ] as const;
 
   for (const [letter, id, name] of expected) {
@@ -423,6 +424,76 @@ test("JOOX rejects a lossy payload even when the stream URL ends in .flac", asyn
     assert.equal(stream.status, 404);
     const body = await stream.json() as { error: string };
     assert.equal(body.error, "track not available");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+
+test("Muzo searches YouTube Music and only streams verified FLAC through an authenticated Range proxy", async () => {
+  const originalFetch = globalThis.fetch;
+  const seen: Array<{ url: URL; headers: Headers }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    seen.push({ url, headers });
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/ytm/search") {
+      assert.equal(url.searchParams.get("q"), "Hatsune Miku");
+      return Response.json({
+        query: "Hatsune Miku",
+        filter: "all",
+        topResult: { type: "artist", id: "artist-id", title: "Hatsune Miku" },
+        sections: [{ title: "Top result related", items: [{
+          type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
+          title: "Monitoring (feat. Hatsune Miku)", duration: "2:57", durationSeconds: 177,
+          artists: [{ name: "DECO*27" }],
+          thumbnails: [{ url: "https://yt3.googleusercontent.com/cover", width: 120, height: 120 }],
+        }] }],
+      });
+    }
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/lossless") {
+      assert.equal(url.searchParams.get("id"), "OjoLYGcbJcI");
+      return Response.json({ id: "OjoLYGcbJcI", format: "flac", available: true });
+    }
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/play") {
+      assert.equal(url.searchParams.get("format"), "flac");
+      assert.equal(headers.get("X-API-Key"), "test-muzo-key");
+      const range = headers.get("Range");
+      if (range === "bytes=0-3") return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
+        status: 206, headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-3/1000" },
+      });
+      return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x00]), {
+        status: 206, headers: { "Content-Type": "audio/flac", "Content-Length": "5", "Content-Range": "bytes 0-4/1000" },
+      });
+    }
+    throw new Error("Unexpected Muzo request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const env = { MUZO_API_KEY: "test-muzo-key" };
+    const search = await worker.fetch(new Request("https://addon.example/n/search?q=Hatsune%20Miku"), env);
+    assert.equal(search.status, 200);
+    const results = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; duration: number; format: string }> };
+    assert.equal(results.tracks.length, 1);
+    assert.equal(results.tracks[0]?.title, "Monitoring (feat. Hatsune Miku)");
+    assert.equal(results.tracks[0]?.artist, "DECO*27");
+    assert.equal(results.tracks[0]?.duration, 177);
+    assert.equal(results.tracks[0]?.format, "flac");
+
+    const stream = await worker.fetch(new Request(
+      "https://addon.example/n/stream/" + encodeURIComponent(results.tracks[0]!.id) + "?quality=LOSSLESS"
+    ), env);
+    assert.equal(stream.status, 200);
+    const rendition = await stream.json() as { url: string; format: string };
+    assert.equal(rendition.format, "flac");
+    assert.match(rendition.url, /^https:\/\/addon\.example\/n\/audio\//);
+
+    const audio = await worker.fetch(new Request(rendition.url, { headers: { Range: "bytes=0-4" } }), env);
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal(audio.headers.get("Content-Range"), "bytes 0-4/1000");
+    assert.equal(seen.at(-1)?.headers.get("Range"), "bytes=0-4");
+    assert.equal(seen.at(-1)?.headers.get("X-API-Key"), "test-muzo-key");
   } finally {
     globalThis.fetch = originalFetch;
   }
