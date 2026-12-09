@@ -177,6 +177,11 @@ test("Internet Archive route returns only verified FLAC streams", async () => {
           format: "Flac Audio",
           size: "1000000",
           length: "180",
+        }, {
+          name: "02 - Fake Lossless.mp3",
+          format: "Flac Audio",
+          size: "500000",
+          length: "120",
         }],
       });
     }
