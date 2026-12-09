@@ -62,10 +62,7 @@ The default addon at `/` aggregates the verified catalogs listed above. Other pr
 | Route | Provider |
 |---|---|
 | `/a` | Qobuz-DL |
-| `/b` | LastBabe |
 | `/c` | Monochrome |
-| `/d` | Deezer |
-| `/e` | Eljohnzc |
 | `/f` | Instable |
 | `/g` | NetEase |
 | `/h` | ArcoD |
@@ -77,6 +74,18 @@ The default addon at `/` aggregates the verified catalogs listed above. Other pr
 | `/m` | JOOX FLAC |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
+
+## Removed unavailable providers
+
+The following providers were removed from the Worker code and route registry after repeated failures. They are documented here for reference only and are **not active sources**:
+
+| Provider | Last known issue | Upstream link |
+|---|---|---|
+| LastBabe | Backend unavailable; the service reported that nothing was running. | https://lastbabe.velixir.run |
+| Deezer addon backend | Returned invalid JSON and/or HTTP errors instead of usable addon results. | https://dzr.tabs-vs-spaces.wtf |
+| Eljohnzc | Returned an HTML page where the addon expected JSON. | https://eljohnzc-addon.de.deplexo.com/ |
+
+These entries describe the last tested behavior, not a guarantee that the upstream services will remain unavailable forever. They can be reconsidered only after their APIs work reliably and return verifiable FLAC streams.
 
 ## Adding a provider
 
