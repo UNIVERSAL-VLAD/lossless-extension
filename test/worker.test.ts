@@ -21,7 +21,7 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
 test("unprefixed addon aggregates catalog results and streams the selected provider", async () => {
   const originalFetch = globalThis.fetch;
   const requestedHosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     requestedHosts.push(url.hostname);
     if (url.hostname === "arcod.xyz") {
@@ -32,7 +32,7 @@ test("unprefixed addon aggregates catalog results and streams the selected provi
     if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
     assert.equal(url.hostname, "tracks.monochrome.st");
     if (url.pathname === "/track/987654321") {
-      assert.equal(new Headers(arguments[1]?.headers).get("Range"), "bytes=0-3");
+      assert.equal(new Headers(init?.headers).get("Range"), "bytes=0-3");
       return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
         status: 206,
         headers: { "Content-Type": "application/octet-stream", "Content-Range": "bytes 0-3/1000" },
