@@ -92,7 +92,7 @@ function arcodPayload(items: Array<Record<string, unknown>>) {
   return { data: { tracks: { items } } };
 }
 
-test('primary search aggregates tracks from every active lossless catalog', async () => {
+test('primary search aggregates results from the remaining active providers', async () => {
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -111,11 +111,7 @@ test('primary search aggregates tracks from every active lossless catalog', asyn
     }
     if (url.hostname === 'tracks.monochrome.st') return Response.json({ tracks: [{ id: 'mono-123', title: 'Fallback track', artistNames: ['Test Artist'], duration: 200000 }] });
     if (url.hostname === 'vocadb.net') return Response.json({ items: [] });
-    if (url.hostname === 'discoveryprovider.audius.co') return Response.json({ data: [] });
-    if (url.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
     if (url.hostname === 'soundfean-musics.onrender.com') return Response.json({ tracks: [] });
-    if (url.hostname === 'qobuz-dll.foreyou.workers.dev' || url.hostname === 'instable.arcod.xyz')
-      return Response.json({ tracks: [] });
     throw new Error('Unexpected upstream ' + url.hostname);
   }) as typeof fetch;
 
@@ -131,8 +127,6 @@ test('primary search aggregates tracks from every active lossless catalog', asyn
     assert.ok(calls.includes('api.qijieya.cn'));
     assert.ok(calls.includes('music-api.gdstudio.xyz'));
     assert.ok(calls.includes('tracks.monochrome.st'));
-    assert.ok(calls.includes('qobuz-dll.foreyou.workers.dev'));
-    assert.ok(calls.includes('instable.arcod.xyz'));
     assert.ok(calls.includes('soundfean-musics.onrender.com'));
   } finally {
     globalThis.fetch = originalFetch;
@@ -164,8 +158,6 @@ test('VocaDB expands Japanese and romanized Vocaloid names before searching audi
     if (url.hostname === 'api.qijieya.cn') return Response.json([]);
     if (url.hostname === 'music-api.gdstudio.xyz') return Response.json([]);
     if (url.hostname === 'tracks.monochrome.st') return Response.json({ tracks: [] });
-    if (url.hostname === 'discoveryprovider.audius.co') return Response.json({ data: [] });
-    if (url.hostname === 'archive.org') return Response.json({ response: { docs: [] } });
     if (url.hostname === 'soundfean-musics.onrender.com') return Response.json({ tracks: [] });
     if (url.hostname === 'qobuz-dll.foreyou.workers.dev' || url.hostname === 'instable.arcod.xyz')
       return Response.json({ tracks: [] });
