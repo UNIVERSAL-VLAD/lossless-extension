@@ -1,24 +1,17 @@
 import type { Config } from '../config.js';
 import { AppError } from '../errors.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
-import { QobuzDlProvider } from './qobuzdl.js';
-import { InstableProvider } from './instable.js';
 
 type Obj = Record<string, unknown>;
-type Source = 'qobuzdl' | 'instable' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo';
+type Source = 'arcod' | 'qobuzmirror';
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
 const FAST_TIMEOUT_MS = 4500;
 
 export class PublicFallbackProvider implements QobuzProvider {
   private readonly meta = new Map<string, QobuzTrack>();
   private readonly fastConfig: Config;
-  private readonly qobuzDl: QobuzDlProvider;
-  private readonly instable: InstableProvider;
-
-  constructor(private readonly config: Config, private readonly isolatedSource?: Source, private readonly excludedSources: Source[] = []) {
+  constructor(private readonly config: Config, private readonly isolatedSource?: Source) {
     this.fastConfig = { ...config, requestTimeoutMs: Math.min(config.requestTimeoutMs, FAST_TIMEOUT_MS), upstreamRetries: 0 };
-    this.qobuzDl = new QobuzDlProvider(this.fastConfig);
-    this.instable = new InstableProvider(this.fastConfig);
   }
 
   async search(query: string, quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
@@ -80,15 +73,10 @@ export class PublicFallbackProvider implements QobuzProvider {
 
   private async searchSources(query: string, quality: Quality, skipSource?: Source, diagnostics: Array<Record<string, unknown>> = []): Promise<QobuzTrack[]> {
     const sources: Array<{ source: Source; search: () => Promise<QobuzTrack[]> }> = [
-      { source: 'qobuzdl', search: () => this.qobuzDl.search(query, 'LOSSLESS', 'auto') },
-      { source: 'instable', search: () => this.instable.search(query, 'LOSSLESS', 'auto') },
       { source: 'arcod', search: () => this.arcodSearch(query) },
       { source: 'qobuzmirror', search: () => this.qobuzSearch(query) },
-      { source: 'audius', search: () => this.audiusSearch(query) },
-      { source: 'archive', search: () => this.archiveSearch(query) },
-      { source: 'jamendo', search: () => this.jamendoSearch(query) },
     ];
-    const results = await Promise.all(sources.filter(item => this.isolatedSource ? item.source === this.isolatedSource : item.source !== skipSource && !this.excludedSources.includes(item.source)).map(async item => {
+    const results = await Promise.all(sources.filter(item => this.isolatedSource ? item.source === this.isolatedSource : item.source !== skipSource).map(async item => {
       try {
         const tracks = await withTimeout(item.search(), FAST_TIMEOUT_MS);
         diagnostics.push({ source: item.source, stage: 'search', result: tracks.length ? 'success' : 'empty', count: tracks.length, code: tracks.length ? 'SEARCH_OK' : 'NO_RESULTS' });
@@ -122,103 +110,12 @@ export class PublicFallbackProvider implements QobuzProvider {
     return items.filter(obj).map(row => make('qobuzmirror', row.id, row.title, row.artist, row.album, row.duration, row.artworkURL, typeof row.format === 'string' && row.format.toLowerCase() === 'flac' ? 'flac' : undefined)).filter((track): track is QobuzTrack => !!track);
   }
 
-  private async audiusSearch(query: string): Promise<QobuzTrack[]> {
-    const url = new URL('https://discoveryprovider.audius.co/v1/tracks/search');
-    url.searchParams.set('query', query);
-    url.searchParams.set('app_name', 'LosslessExtension');
-    const body = await this.jsonUrl(url.toString());
-    const items = obj(body) && Array.isArray(body.data) ? body.data : [];
-    return items.filter(obj).filter(row =>
-      row.is_original_available === true &&
-      row.is_downloadable === true &&
-      typeof row.orig_filename === 'string' &&
-      /\.flac$/i.test(row.orig_filename)
-    ).map(row => {
-      const user = obj(row.user) ? row.user : {};
-      const artwork = obj(row.artwork) ? row.artwork : {};
-      const image = typeof artwork['480x480'] === 'string' ? artwork['480x480'] :
-        typeof artwork['150x150'] === 'string' ? artwork['150x150'] : undefined;
-      return make('audius', row.id, row.title,
-        typeof user.name === 'string' ? user.name : typeof user.handle === 'string' ? user.handle : undefined,
-        undefined, row.duration, image, 'flac');
-    }).filter((track): track is QobuzTrack => !!track);
-  }
-
-  private async archiveSearch(query: string): Promise<QobuzTrack[]> {
-    const url = new URL('https://archive.org/advancedsearch.php');
-    url.searchParams.set('q', `(${query}) AND mediatype:audio`);
-    for (const field of ['identifier', 'title', 'creator']) url.searchParams.append('fl[]', field);
-    url.searchParams.set('rows', '8'); url.searchParams.set('page', '1'); url.searchParams.set('output', 'json');
-    const body = await this.jsonUrl(url.toString());
-    const response = obj(body) && obj(body.response) ? body.response : undefined;
-    const docs = response && Array.isArray(response.docs) ? response.docs : [];
-    const rows = await Promise.all(docs.filter(obj).slice(0, 6).map(async doc => {
-      if (typeof doc.identifier !== 'string') return null;
-      try {
-        const metadata = await this.jsonUrl(`https://archive.org/metadata/${encodeURIComponent(doc.identifier)}`);
-        const files = obj(metadata) && Array.isArray(metadata.files) ? metadata.files : [];
-        const file = files.filter(obj).find(item => (typeof item.name === 'string' && item.name.toLowerCase().endsWith('.flac')) || (typeof item.format === 'string' && item.format.toLowerCase() === 'flac'));
-        if (!file || typeof file.name !== 'string') return null;
-        const id = `${encodeURIComponent(doc.identifier)}~${encodeURIComponent(file.name)}`;
-        return make('archive', id, doc.title, Array.isArray(doc.creator) ? doc.creator.join(', ') : doc.creator, undefined, undefined, undefined, 'flac');
-      } catch { return null; }
-    }));
-    return rows.filter((track): track is QobuzTrack => !!track);
-  }
-
-  private async jamendoSearch(query: string): Promise<QobuzTrack[]> {
-    if (!this.config.jamendoClientId) return [];
-    const url = new URL('https://api.jamendo.com/v3.0/tracks/');
-    url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('format', 'json'); url.searchParams.set('limit', '10');
-    url.searchParams.set('namesearch', query); url.searchParams.set('audioformat', 'flac');
-    const body = await this.jsonUrl(url.toString());
-    const items = obj(body) && Array.isArray(body.results) ? body.results : [];
-    return items.filter(obj).map(row => make('jamendo', row.id, row.name, row.artist_name, row.album_name, row.duration, row.image, 'flac')).filter((track): track is QobuzTrack => !!track);
-  }
-
   private async resolve(source: Source, id: string, quality: Quality): Promise<QobuzStream | null> {
-    if (source === 'qobuzdl') {
-      const stream = await this.qobuzDl.getStream(id, 'LOSSLESS', 'auto');
-      return stream ? this.verifiedFlac(stream.url) : null;
-    }
-    if (source === 'instable') {
-      const stream = await this.instable.getStream(id, 'LOSSLESS', 'auto');
-      return stream ? this.verifiedFlac(stream.url) : null;
-    }
-    if (source === 'audius') {
-      const url = new URL(`https://discoveryprovider.audius.co/v1/tracks/${encodeURIComponent(id)}/download`);
-      url.searchParams.set('app_name', 'LosslessExtension');
-      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
-      const location = response.headers.get('location');
-      if (location && [301, 302, 303, 307, 308].includes(response.status)) {
-        return this.verifiedFlac(new URL(location, url).toString());
-      }
-      if (!response.ok) throw new Error(`AUDIUS_HTTP_${response.status}`);
-      if (response.url !== url.toString()) return this.verifiedFlac(response.url);
-      await response.body?.cancel();
-      return null;
-    }
-    if (source === 'archive') {
-      const split = id.indexOf('~');
-      if (split < 1) return null;
-      const identifier = decodeURIComponent(id.slice(0, split)), filename = decodeURIComponent(id.slice(split + 1));
-      const path = filename.split('/').map(encodeURIComponent).join('/');
-      return this.verifiedFlac(`https://archive.org/download/${encodeURIComponent(identifier)}/${path}`);
-    }
-    if (source === 'jamendo') {
-      if (!this.config.jamendoClientId || !/^\d+$/.test(id)) return null;
-      const url = new URL('https://api.jamendo.com/v3.0/tracks/file/');
-      url.searchParams.set('client_id', this.config.jamendoClientId); url.searchParams.set('id', id); url.searchParams.set('audioformat', 'flac'); url.searchParams.set('action', 'stream');
-      const response = await fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(FAST_TIMEOUT_MS) });
-      const location = response.headers.get('location');
-      if (!response.ok && response.status !== 302 && response.status !== 301) throw new Error(`JAMENDO_HTTP_${response.status}`);
-      if (!location) throw new Error('JAMENDO_NO_STREAM_REDIRECT');
-      return this.verifiedFlac(location);
-    }
     const mirrorBase = this.config.qobuzMirrorBaseUrl ?? 'https://soundfean-musics.onrender.com/a';
-    const path = source === 'arcod' ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}` : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
+    const path = source === 'arcod'
+      ? `https://arcod.xyz/api/player/stream/${encodeURIComponent(id)}`
+      : new URL(`stream/${encodeURIComponent(id)}`, mirrorBase.endsWith('/') ? mirrorBase : mirrorBase + '/').toString();
     // Arcod expects Qobuz quality IDs, not the extension's "LOSSLESS" label.
-    // Try lossless tiers from highest to CD quality and verify every URL.
     const qualityIds = source === 'arcod'
       ? quality === 'LOSSLESS' ? ['27', '7', '6'] : quality === 'HIGH' ? ['7', '6'] : ['5']
       : [quality];
@@ -261,7 +158,7 @@ export class PublicFallbackProvider implements QobuzProvider {
       if (!/^https:\/\//i.test(response.url)) throw new Error('FLAC_PROBE_INVALID_FINAL_URL');
       return response.url;
     } catch (error) {
-      if (error instanceof Error && /^FLAC_PROBE_|^JAMENDO_/.test(error.message)) throw error;
+      if (error instanceof Error && /^FLAC_PROBE_/.test(error.message)) throw error;
       if (error instanceof Error && /timeout|abort/i.test(error.message)) throw new Error('FLAC_PROBE_TIMEOUT');
       throw new Error('FLAC_PROBE_NETWORK_ERROR');
     }
@@ -297,7 +194,7 @@ function safeError(error: unknown): string {
   if (!(error instanceof Error)) return 'UNKNOWN_ERROR';
   const message = error.message || '';
   // Keep provider-specific, deliberately sanitized diagnostic codes.
-  if (/^(?:FLAC_|JAMENDO_|QOBUZDL_|INSTABLE_|AUDIUS_)[A-Z0-9_]+$/.test(message)) return message;
+  if (/^FLAC_[A-Z0-9_]+$/.test(message)) return message;
   const status = /HTTP[_ ](\d{3})/.exec(message)?.[1] ??
     (typeof (error as Error & { status?: unknown }).status === 'number'
       ? String((error as Error & { status: number }).status) : undefined);
