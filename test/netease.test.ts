@@ -115,14 +115,22 @@ test("NetEase defaults to the same Meting API used for the verified FLAC test", 
   assert.equal(config.neteaseBaseUrl, "https://api.qijieya.cn/meting/");
 });
 
-test("primary provider searches NetEase first and wraps its track IDs", async () => {
+test("root provider falls through to official NetEase search and wraps its track IDs", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    assert.equal(url.hostname, "api.qijieya.cn");
-    assert.equal(url.searchParams.get("type"), "search");
-    return new Response(JSON.stringify([{ id: 1820944399, name: "Primary Test Song", artist: "Test Artist", pic: "https://img.example/primary.jpg" }]),
-      { headers: { "Content-Type": "application/json" } });
+    if (url.hostname !== "music.163.com") throw new Error("Force earlier root providers to fall through");
+    assert.equal(url.pathname, "/api/search/get");
+    assert.equal(init?.method, "POST");
+    const params = new URLSearchParams(String(init?.body));
+    assert.equal(params.get("s"), "Primary Test Song");
+    return new Response(JSON.stringify({ result: { songs: [{
+      id: 1820944399,
+      name: "Primary Test Song",
+      artists: [{ name: "Test Artist" }],
+      album: { name: "Test Album", picUrl: "https://img.example/primary.jpg" },
+      dt: 180000,
+    }] } }), { headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   try {
     const { PrimaryFallbackProvider } = await import("../src/providers/primary-fallback.js");
@@ -130,7 +138,9 @@ test("primary provider searches NetEase first and wraps its track IDs", async ()
     const tracks = await provider.search("Primary Test Song", "LOSSLESS", "auto");
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0]?.title, "Primary Test Song");
+    assert.equal(tracks[0]?.artist, "Test Artist");
     assert.match(tracks[0]?.upstreamId ?? "", /^primary1_/);
+    assert.match(tracks[0]?.upstreamId ?? "", /netease/);
   } finally { globalThis.fetch = originalFetch; }
 });
 
