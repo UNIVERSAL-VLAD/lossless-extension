@@ -2,7 +2,7 @@
 
 Self-hosted lossless audio addon for Echo Music.
 
-- The normal addon route (`/`) uses **ArcoD first**, then **NetEase**, then **JOOX**, with **Monochrome as the final fallback**.
+- The normal addon route (`/`) currently uses **Muzo first**, then **NetEase**, then **JOOX**. ArcoD and Monochrome are temporarily disabled on `/` while their upstream issues are investigated.
 - NetEase is also available separately at **`/g`** for testing.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 - JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
@@ -43,7 +43,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music �
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
-ArcoD is the primary source on `/`. If its search or stream is unavailable, the addon tries NetEase, then JOOX; Monochrome is the final fallback. Stream fallbacks require a matching title, artist, and compatible duration (or matching ISRC) to avoid substituting a different recording. NetEase uses the configured Meting-compatible API and is also exposed independently at `/g`.
+Muzo is the primary source on `/`. If its search or verified FLAC stream is unavailable, the addon tries NetEase, then JOOX. ArcoD and Monochrome are intentionally excluded from the root search and stream fallback chain for now; their isolated `/h` and `/c` routes remain available for independent testing. Cross-provider stream fallback requires matching metadata (ISRC where available, otherwise title, artist, and compatible duration) to avoid substituting a different recording. NetEase uses the configured Meting-compatible API and is also exposed independently at `/g`.
 
 ## Development and tests
 
@@ -64,7 +64,7 @@ This community-maintained addon depends on third-party upstream providers. Users
 
 ## Isolated provider addons
 
-The default addon at `/` uses the ordered ArcoD → NetEase → JOOX → Monochrome fallback chain. Other providers remain exposed independently:
+The default addon at `/` uses the temporary Muzo → NetEase → JOOX fallback chain. ArcoD and Monochrome are excluded from `/` until their upstream issues are resolved. Other providers remain exposed independently:
 
 | Route | Provider |
 |---|---|
