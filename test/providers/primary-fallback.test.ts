@@ -127,13 +127,23 @@ test('primary search prefers ArcoD and does not query fallback catalogs when it 
 test('primary search uses NetEase when ArcoD has no results', async () => {
   const originalFetch = globalThis.fetch;
   const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     hosts.push(url.hostname);
     if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
-    assert.equal(url.hostname, 'api.qijieya.cn');
-    assert.equal(url.searchParams.get('type'), 'search');
-    return Response.json([{ id: '123456', name: 'Numb', artist: 'Linkin Park', duration: 185 }]);
+    assert.equal(url.hostname, 'music.163.com');
+    assert.equal(url.pathname, '/api/search/get');
+    assert.equal(init?.method, 'POST');
+    const form = new URLSearchParams(String(init?.body ?? ''));
+    assert.equal(form.get('s'), 'Numb Linkin Park');
+    assert.equal(form.get('type'), '1');
+    return Response.json({ result: { songs: [{
+      id: 123456,
+      name: 'Numb',
+      artists: [{ name: 'Linkin Park' }],
+      album: { name: 'Meteora' },
+      dt: 185000,
+    }] } });
   }) as typeof fetch;
 
   try {
@@ -143,7 +153,7 @@ test('primary search uses NetEase when ArcoD has no results', async () => {
     assert.equal(tracks[0]?.title, 'Numb');
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
     assert.equal(payload.source, 'netease');
-    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn']);
+    assert.deepEqual(hosts, ['arcod.xyz', 'music.163.com']);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -156,7 +166,7 @@ test('primary search uses Monochrome only after ArcoD and NetEase return no resu
     const url = new URL(String(input));
     hosts.push(url.hostname);
     if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
-    if (url.hostname === 'api.qijieya.cn') return Response.json([]);
+    if (url.hostname === 'music.163.com') return Response.json({ result: { songs: [] } });
     if (url.hostname === 'music-api.gdstudio.xyz') return Response.json([]);
     assert.equal(url.hostname, 'tracks.monochrome.st');
     assert.equal(url.pathname, '/search/tracks');
@@ -170,7 +180,7 @@ test('primary search uses Monochrome only after ArcoD and NetEase return no resu
     assert.equal(tracks[0]?.title, 'Fallback track');
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
     assert.equal(payload.source, 'monochrome');
-    assert.deepEqual(hosts, ['arcod.xyz', 'api.qijieya.cn', 'music-api.gdstudio.xyz', 'tracks.monochrome.st']);
+    assert.deepEqual(hosts, ['arcod.xyz', 'music.163.com', 'music-api.gdstudio.xyz', 'tracks.monochrome.st']);
   } finally {
     globalThis.fetch = originalFetch;
   }
