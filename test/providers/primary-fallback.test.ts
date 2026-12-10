@@ -88,99 +88,95 @@ test('matching ISRC takes priority over translated titles', () => {
 import { loadConfig } from '../../src/config.js';
 import { PrimaryFallbackProvider } from '../../src/providers/primary-fallback.js';
 
-function arcodPayload(items: Array<Record<string, unknown>>) {
-  return { data: { tracks: { items } } };
+function muzoPayload(items: Array<Record<string, unknown>>) {
+  return { sections: [{ items }] };
 }
 
-test('primary search prefers ArcoD and does not query fallback catalogs when it has results', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    assert.equal(url.hostname, 'arcod.xyz');
-    assert.equal(url.pathname, '/api/search');
-    return Response.json(arcodPayload([{
-      id: 1068442,
-      title: 'One More Time',
-      performer: { name: 'Daft Punk' },
-      album: { title: 'Discovery' },
-      duration: 320,
-      maximum_bit_depth: 24,
-    }]));
-  }) as typeof fetch;
+function song(id: string, title: string, artist: string) {
+  return { type: 'song', videoId: id, title, artists: [{ name: artist }], durationSeconds: 210 };
+}
 
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig({}));
-    const tracks = await provider.search('Daft Punk', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'One More Time');
-    assert.equal(tracks[0]?.format, 'flac');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'arcod');
-    assert.deepEqual(hosts, ['arcod.xyz']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
+const TEST_ENV = { MUZO_API_KEY: 'test-muzo-key' };
 
-test('primary search uses NetEase when ArcoD has no results', async () => {
+test('root search uses Muzo first and does not query disabled providers when it has results', async () => {
   const originalFetch = globalThis.fetch;
   const hosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     hosts.push(url.hostname);
-    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
-    assert.equal(url.hostname, 'music.163.com');
-    assert.equal(url.pathname, '/api/search/get');
-    assert.equal(init?.method, 'POST');
-    const form = new URLSearchParams(String(init?.body ?? ''));
-    assert.equal(form.get('s'), 'Numb Linkin Park');
-    assert.equal(form.get('type'), '1');
-    return Response.json({ result: { songs: [{
-      id: 123456,
-      name: 'Numb',
-      artists: [{ name: 'Linkin Park' }],
-      album: { name: 'Meteora' },
-      dt: 185000,
-    }] } });
+    assert.equal(url.hostname, 'data.kouzu.in');
+    assert.equal(url.pathname, '/api/v1/ytm/search');
+    assert.equal(url.searchParams.get('q'), 'Self Aware');
+    assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-muzo-key');
+    return Response.json(muzoPayload([song('abcdefghijk', 'Self Aware', 'Rivers Cuomo')]));
   }) as typeof fetch;
 
   try {
-    const provider = new PrimaryFallbackProvider(loadConfig({}));
-    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
+    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
+    const tracks = await provider.search('Self Aware', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Numb');
+    assert.equal(tracks[0]?.title, 'Self Aware');
+    assert.equal(tracks[0]?.format, 'flac');
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'netease');
-    assert.deepEqual(hosts, ['arcod.xyz', 'music.163.com']);
+    assert.equal(payload.source, 'muzo');
+    assert.deepEqual(hosts, ['data.kouzu.in']);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-test('primary search uses Monochrome only after ArcoD and NetEase return no results', async () => {
+test('root search falls back to NetEase when Muzo has no results', async () => {
+  const originalFetch = globalThis.fetch;
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
+    assert.equal(url.hostname, 'music.163.com');
+    assert.equal(url.pathname, '/api/search/get');
+    assert.equal(init?.method, 'POST');
+    const form = new URLSearchParams(String(init?.body ?? ''));
+    assert.equal(form.get('s'), 'Numb Linkin Park');
+    return Response.json({ result: { songs: [{
+      id: 123456, name: 'Numb', artists: [{ name: 'Linkin Park' }],
+      album: { name: 'Meteora' }, dt: 185000,
+    }] } });
+  }) as typeof fetch;
+
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
+    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.source, 'netease');
+    assert.deepEqual(hosts, ['data.kouzu.in', 'music.163.com']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('root search uses JOOX third and never queries ArcoD or Monochrome', async () => {
   const originalFetch = globalThis.fetch;
   const hosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
     const url = new URL(String(input));
     hosts.push(url.hostname);
-    if (url.hostname === 'arcod.xyz') return Response.json(arcodPayload([]));
+    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
     if (url.hostname === 'music.163.com') return Response.json({ result: { songs: [] } });
-    if (url.hostname === 'music-api.gdstudio.xyz') return Response.json([]);
-    assert.equal(url.hostname, 'tracks.monochrome.st');
-    assert.equal(url.pathname, '/search/tracks');
-    return Response.json({ tracks: [{ id: 987654321, title: 'Fallback track', artistNames: ['Test Artist'] }] });
+    assert.equal(url.hostname, 'music-api.gdstudio.xyz');
+    assert.equal(url.searchParams.get('types'), 'search');
+    assert.equal(url.searchParams.get('source'), 'joox');
+    return Response.json([{ id: 'joox-123', name: 'Fallback track', artist: 'Test Artist' }]);
   }) as typeof fetch;
 
   try {
-    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
     const tracks = await provider.search('Fallback track', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0]?.title, 'Fallback track');
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'monochrome');
-    assert.deepEqual(hosts, ['arcod.xyz', 'music.163.com', 'music-api.gdstudio.xyz', 'tracks.monochrome.st']);
+    assert.equal(payload.source, 'joox');
+    assert.deepEqual(hosts, ['data.kouzu.in', 'music.163.com', 'music-api.gdstudio.xyz']);
   } finally {
     globalThis.fetch = originalFetch;
   }
