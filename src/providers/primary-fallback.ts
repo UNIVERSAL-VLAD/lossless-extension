@@ -4,10 +4,9 @@ import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
 import { JooxProvider } from './joox.js';
 import { MuzoProvider } from './muzo.js';
-import { PublicFallbackProvider } from './public-fallback.js';
 
 export type TrackPayload = {
-  source: 'arcod' | 'muzo' | 'netease' | 'joox' | 'monochrome';
+  source: 'muzo' | 'netease' | 'joox';
   id: string;
   title: string;
   artist?: string;
@@ -15,29 +14,27 @@ export type TrackPayload = {
   isrc?: string;
 };
 
-/** ArcoD-first provider with NetEase, JOOX, and Monochrome as ordered fallbacks. */
+/**
+ * Temporary root provider order: Muzo -> NetEase -> JOOX.
+ * ArcoD and Monochrome remain available on their isolated letter routes,
+ * but are intentionally excluded from the unprefixed addon until their
+ * upstream issues are resolved.
+ */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
-  private readonly arcod: PublicFallbackProvider;
   private readonly netease: NeteaseProvider;
   private readonly joox: JooxProvider;
   private readonly muzo: MuzoProvider;
 
   constructor(config: Config) {
     super(config);
-    this.arcod = new PublicFallbackProvider(config, 'arcod');
     this.netease = new NeteaseProvider(config);
     this.joox = new JooxProvider();
     this.muzo = new MuzoProvider(config.muzoApiKey);
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    // Prefer ArcoD. Only query the next provider when the previous catalog
-    // returns no usable tracks or is unavailable.
-    try {
-      const tracks = await this.arcod.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'arcod'));
-    } catch { /* Try Muzo before the other fallbacks. */ }
-
+    // Muzo is first so its YouTube Music index is not hidden by unrelated
+    // results from another provider. Only fall back when it has no usable songs.
     try {
       const tracks = await this.muzo.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'muzo'));
@@ -51,76 +48,25 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const tracks = await this.joox.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'joox'));
-    } catch { /* Continue to Monochrome. */ }
+    } catch { /* All currently enabled root providers failed. */ }
 
-    const tracks = await super.search(query, quality, atmos);
-    return tracks.map(track => this.wrapTrack(track, 'monochrome'));
+    return [];
   }
 
   async getStream(trackId: string, quality: Quality, atmos: string): Promise<QobuzStream | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
-    if (payload.source === 'monochrome') return super.getStream(payload.id, quality, atmos);
-    if (payload.source === 'muzo') return this.muzo.getStream(payload.id, quality, atmos);
 
-    if (payload.source === 'joox') {
-      try {
-        const primary = await this.joox.getStream(payload.id, quality, atmos);
-        if (primary) return primary;
-      } catch { /* Continue to Monochrome. */ }
-    } else if (payload.source === 'arcod') {
-      try {
-        const primary = await this.arcod.getStream(payload.id, quality, atmos);
-        if (primary) return primary;
-      } catch { /* Try the next provider for the exact same track. */ }
-    } else if (payload.source === 'netease') {
-      try {
-        const primary = await this.netease.getStream(payload.id, quality, atmos);
-        if (primary) return primary;
-      } catch { /* Try JOOX, then Monochrome. */ }
-    }
-
-    const query = [payload.title, payload.artist].filter(Boolean).join(' ');
-    if (!query) return null;
-
-    if (payload.source === 'arcod') {
-      try {
-        const candidates = await this.muzo.search(query, quality, atmos);
-        const match = selectMonochromeMatch(payload, candidates);
-        if (match) {
-          const stream = await this.muzo.getStream(match.upstreamId, quality, atmos);
-          if (stream) return stream;
-        }
-      } catch { /* Continue to NetEase. */ }
-    }
-
-    if (payload.source === 'arcod') {
-      try {
-        const candidates = await this.netease.search(query, quality, atmos);
-        const match = selectMonochromeMatch(payload, candidates);
-        if (match) {
-          const stream = await this.netease.getStream(match.upstreamId, quality, atmos);
-          if (stream) return stream;
-        }
-      } catch { /* Continue to JOOX. */ }
-    }
-
-    if (payload.source !== 'joox') {
-      try {
-        const candidates = await this.joox.search(query, quality, atmos);
-        const match = selectMonochromeMatch(payload, candidates);
-        if (match) {
-          const stream = await this.joox.getStream(match.upstreamId, quality, atmos);
-          if (stream) return stream;
-        }
-      } catch { /* Continue to the final fallback. */ }
-    }
-
+    // Resolve the stream only from the provider that supplied the result.
+    // Keeping the source stable is essential because the audio proxy must
+    // use the matching provider credentials and upstream track ID.
     try {
-      const candidates = await super.search(query, quality, atmos);
-      const match = selectMonochromeMatch(payload, candidates);
-      return match ? super.getStream(match.upstreamId, quality, atmos) : null;
-    } catch { return null; }
+      if (payload.source === 'muzo') return await this.muzo.getStream(payload.id, quality, atmos);
+      if (payload.source === 'netease') return await this.netease.getStream(payload.id, quality, atmos);
+      return await this.joox.getStream(payload.id, quality, atmos);
+    } catch {
+      return null;
+    }
   }
 
   isMuzoTrack(trackId: string): boolean {
@@ -152,7 +98,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'arcod' && parsed.source !== 'muzo' && parsed.source !== 'netease' && parsed.source !== 'joox' && parsed.source !== 'monochrome') ||
+      if ((parsed.source !== 'muzo' && parsed.source !== 'netease' && parsed.source !== 'joox') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
