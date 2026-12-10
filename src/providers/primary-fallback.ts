@@ -57,37 +57,16 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
 
-    // First try the exact provider that supplied the search result.
+    // Resolve the stream only from the provider that supplied the result.
+    // Keeping the source stable is essential because the audio proxy must
+    // use the matching provider credentials and upstream track ID.
     try {
-      const exact = payload.source === 'muzo'
-        ? await this.muzo.getStream(payload.id, quality, atmos)
-        : payload.source === 'netease'
-          ? await this.netease.getStream(payload.id, quality, atmos)
-          : await this.joox.getStream(payload.id, quality, atmos);
-      if (exact) return exact;
-    } catch { /* Try an exact-metadata match from the next enabled provider. */ }
-
-    const query = [payload.title, payload.artist].filter(Boolean).join(' ');
-    if (!query) return null;
-
-    const fallbacks: Array<{ source: 'netease' | 'joox'; provider: NeteaseProvider | JooxProvider }> =
-      payload.source === 'muzo'
-        ? [{ source: 'netease', provider: this.netease }, { source: 'joox', provider: this.joox }]
-        : payload.source === 'netease'
-          ? [{ source: 'joox', provider: this.joox }]
-          : [];
-
-    for (const fallback of fallbacks) {
-      try {
-        const candidates = await fallback.provider.search(query, quality, atmos);
-        const match = selectMonochromeMatch(payload, candidates);
-        if (!match) continue;
-        const stream = await fallback.provider.getStream(match.upstreamId, quality, atmos);
-        if (stream) return stream;
-      } catch { /* Continue to the next enabled provider. */ }
+      if (payload.source === 'muzo') return await this.muzo.getStream(payload.id, quality, atmos);
+      if (payload.source === 'netease') return await this.netease.getStream(payload.id, quality, atmos);
+      return await this.joox.getStream(payload.id, quality, atmos);
+    } catch {
+      return null;
     }
-
-    return null;
   }
 
   isMuzoTrack(trackId: string): boolean {
