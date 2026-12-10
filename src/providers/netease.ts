@@ -4,7 +4,7 @@ import { UpstreamError } from './http.js';
 
 type RecordValue = Record<string, unknown>;
 
-/** NetEase Cloud Music adapter using the documented Meting-compatible API. */
+/** Official NetEase catalog search with Meting-compatible stream URL resolution. */
 export class NeteaseProvider implements QobuzProvider {
   constructor(private readonly config: Config) {}
 
