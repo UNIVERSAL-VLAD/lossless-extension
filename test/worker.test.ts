@@ -18,59 +18,51 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   assert.doesNotMatch(stream.url, /\/audio\//);
 });
 
-test("unprefixed addon searches ArcoD, then NetEase, then Monochrome in order", async () => {
+test("root searches Muzo, then NetEase and JOOX, without querying disabled ArcoD or Monochrome", async () => {
   const originalFetch = globalThis.fetch;
-  const requestedHosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    requestedHosts.push(url.hostname);
-    if (url.hostname === "arcod.xyz") {
-      assert.equal(url.pathname, "/api/search");
-      return Response.json({ data: { tracks: { items: [] } } });
+    requested.push(url.hostname + url.pathname);
+    if (url.hostname === "data.kouzu.in") {
+      assert.equal(url.pathname, "/api/v1/ytm/search");
+      assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
+      return Response.json({ sections: [] });
     }
     if (url.hostname === "api.qijieya.cn") return Response.json([]);
     if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
-    assert.equal(url.hostname, "tracks.monochrome.st");
-    assert.equal(url.pathname, "/search/tracks");
-    return Response.json({ tracks: [{
-      id: 987654321,
-      title: "Fallback track",
-      artistNames: ["Test Artist"],
-    }] });
+    throw new Error("Unexpected request from disabled or unknown provider: " + url);
   }) as typeof fetch;
 
   try {
-    const search = await worker.fetch(
-      new Request("https://addon.example/search?q=Fallback%20track&quality=lossless"),
-      {},
+    const response = await worker.fetch(
+      new Request("https://addon.example/search?q=No%20matching%20track"),
+      { MUZO_API_KEY: "test-muzo-key" },
     );
-    assert.equal(search.status, 200);
-    const body = await search.json() as { tracks: Array<{ id: string }> };
-    assert.equal(body.tracks.length, 1);
-
-    const streamResponse = await worker.fetch(
-      new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
-      {},
-    );
-    assert.equal(streamResponse.status, 200);
-    const stream = await streamResponse.json() as { url: string; format: string };
-    assert.equal(stream.format, "flac");
-    assert.equal(stream.url, "https://tracks.monochrome.st/track/987654321");
-    assert.deepEqual(requestedHosts, ["arcod.xyz", "api.qijieya.cn", "music-api.gdstudio.xyz", "tracks.monochrome.st"]);
+    assert.equal(response.status, 200);
+    const body = await response.json() as { tracks: unknown[] };
+    assert.deepEqual(body.tracks, []);
+    assert.deepEqual(requested, [
+      "data.kouzu.in/api/v1/ytm/search",
+      "api.qijieya.cn/",
+      "music-api.gdstudio.xyz/api.php",
+    ]);
   } finally {
     globalThis.fetch = originalFetch;
   }
 });
 
-
-
-test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", async () => {
+test("root uses JOOX after Muzo and NetEase return no results", async () => {
   const originalFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     requested.push(url.hostname + url.searchParams.get("types")?.toString());
-    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
+    if (url.hostname === "data.kouzu.in") {
+      assert.equal(url.pathname, "/api/v1/ytm/search");
+      assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
+      return Response.json({ sections: [] });
+    }
     if (url.hostname === "api.qijieya.cn") return Response.json([]);
     if (url.hostname === "music-api.gdstudio.xyz") {
       const type = url.searchParams.get("types");
@@ -95,7 +87,7 @@ test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", a
   try {
     const search = await worker.fetch(
       new Request("https://addon.example/search?q=Test%20Track%20Test%20Artist&quality=lossless"),
-      {},
+      { MUZO_API_KEY: "test-muzo-key" },
     );
     assert.equal(search.status, 200);
     const body = await search.json() as { tracks: Array<{ id: string; title: string; artist: string; artworkURL?: string }> };
@@ -104,7 +96,7 @@ test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", a
     assert.equal(body.tracks[0]?.artist, "Test Artist");
     assert.equal(body.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
     assert.deepEqual(requested.slice(0, 4), [
-      "arcod.xyzundefined",
+      "data.kouzu.inundefined",
       "api.qijieya.cnundefined",
       "music-api.gdstudio.xyzsearch",
       "music-api.gdstudio.xyzpic",
@@ -112,7 +104,7 @@ test("unprefixed addon uses JOOX as the third source after ArcoD and NetEase", a
 
     const streamResponse = await worker.fetch(
       new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
-      {},
+      { MUZO_API_KEY: "test-muzo-key" },
     );
     assert.equal(streamResponse.status, 200);
     const stream = await streamResponse.json() as { url: string; format: string };
@@ -555,23 +547,21 @@ test("Muzo excludes video-only search results and keeps actual song results", as
 });
 
 
-test("root addon tries ArcoD first and Muzo as its first fallback", async () => {
+test("root starts with Muzo and returns its YouTube Music song results", async () => {
   const originalFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     requested.push(url.hostname + url.pathname);
-    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
-    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/ytm/search") {
-      assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
-      return Response.json({
-        sections: [{ title: "Songs", items: [{
-          type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
-          title: "Monitoring", artists: [{ name: "DECO*27" }], durationSeconds: 177,
-        }] }],
-      });
-    }
-    throw new Error("Unexpected request: " + url);
+    assert.equal(url.hostname, "data.kouzu.in");
+    assert.equal(url.pathname, "/api/v1/ytm/search");
+    assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
+    return Response.json({
+      sections: [{ title: "Songs", items: [{
+        type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
+        title: "Monitoring", artists: [{ name: "DECO*27" }], durationSeconds: 177,
+      }] }],
+    });
   }) as typeof fetch;
 
   try {
@@ -584,10 +574,7 @@ test("root addon tries ArcoD first and Muzo as its first fallback", async () => 
     assert.equal(body.tracks.length, 1);
     assert.equal(body.tracks[0]?.title, "Monitoring");
     assert.equal(body.tracks[0]?.artist, "DECO*27");
-    assert.deepEqual(requested, [
-      "arcod.xyz/api/search",
-      "data.kouzu.in/api/v1/ytm/search",
-    ]);
+    assert.deepEqual(requested, ["data.kouzu.in/api/v1/ytm/search"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -599,7 +586,6 @@ test("root Muzo audio Range requests do not repeat the FLAC probe", async () => 
   let audioRange = "";
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    if (url.hostname === "arcod.xyz") return Response.json({ data: { tracks: { items: [] } } });
     if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/ytm/search") {
       return Response.json({ sections: [{ title: "Songs", items: [{
         type: "song", id: "OjoLYGcbJcI", videoId: "OjoLYGcbJcI",
