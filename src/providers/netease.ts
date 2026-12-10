@@ -4,36 +4,70 @@ import { UpstreamError } from './http.js';
 
 type RecordValue = Record<string, unknown>;
 
-/** NetEase Cloud Music adapter using the documented Meting-compatible API. */
+/** Official NetEase catalog search with Meting-compatible stream URL resolution. */
 export class NeteaseProvider implements QobuzProvider {
   constructor(private readonly config: Config) {}
 
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
-    const body = await this.request({ type: 'search', id: query, limit: '20', page: '1' });
-    if (!Array.isArray(body)) throw new UpstreamError(502, 'NetEase search returned an invalid response');
+    // Use NetEase's own search API. The Meting-compatible endpoint is retained
+    // only for stream URL resolution; its search adapter has inconsistent catalog coverage.
+    const body = await this.searchOfficial(query);
+    const result = isRecord(body) && isRecord(body.result) ? body.result : undefined;
+    if (!result || !Array.isArray(result.songs))
+      throw new UpstreamError(502, 'NetEase official search returned an invalid response');
+
     const seen = new Set<string>();
-    return body.filter(isRecord).flatMap((row): QobuzTrack[] => {
+    return result.songs.filter(isRecord).flatMap((row): QobuzTrack[] => {
       const id = songId(row);
-      const title = stringValue(row.name) ?? stringValue(row.title);
-      if (!id || !title?.trim() || seen.has(id)) return [];
+      const title = stringValue(row.name);
+      if (!id || !title || seen.has(id)) return [];
       seen.add(id);
-      const artist = artistName(row.artist ?? row.author);
+      const artist = artistName(row.artists);
       const album = albumName(row.album);
-      const artworkURL = stringValue(row.pic) ?? stringValue(row.artworkURL);
-      const rawDuration = Number(row.duration ?? row.time);
+      const albumRecord = isRecord(row.album) ? row.album : undefined;
+      const artworkURL = stringValue(albumRecord?.picUrl) ?? stringValue(row.picUrl);
+      const rawDuration = Number(row.dt);
       const duration = Number.isFinite(rawDuration) && rawDuration > 0
-        ? Math.round(rawDuration > 10000 ? rawDuration / 1000 : rawDuration)
+        ? Math.round(rawDuration / 1000)
         : undefined;
       return [{
         upstreamId: id,
-        title: title.trim(),
+        title,
         artist,
         album,
         duration,
-        isrc: stringValue(row.isrc),
         artworkURL: artworkURL && /^https:\/\//i.test(artworkURL) ? artworkURL : this.coverUrl(id),
       }];
     });
+  }
+
+  private async searchOfficial(query: string): Promise<unknown> {
+    const url = new URL('https://music.163.com/api/search/get');
+    const body = new URLSearchParams({ s: query, type: '1', limit: '20', offset: '0' });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), this.config.requestTimeoutMs);
+    try {
+      const response = await fetch(url, {
+        method: 'POST',
+        headers: {
+          accept: 'application/json, text/plain, */*',
+          'content-type': 'application/x-www-form-urlencoded; charset=UTF-8',
+          'user-agent': 'Mozilla/5.0 EchoMusic Lossless Addon',
+          referer: 'https://music.163.com/',
+        },
+        body: body.toString(),
+        signal: controller.signal,
+      });
+      if (!response.ok)
+        throw new UpstreamError(response.status >= 500 ? 502 : response.status, `NetEase official search returned HTTP ${response.status}`);
+      try { return await response.json(); }
+      catch { throw new UpstreamError(502, 'NetEase official search returned invalid JSON'); }
+    } catch (error) {
+      if (error instanceof UpstreamError) throw error;
+      if (error instanceof Error && error.name === 'AbortError')
+        throw new UpstreamError(504, 'NetEase official search timed out');
+      throw new UpstreamError(502, 'NetEase official search request failed');
+    } finally { clearTimeout(timeout); }
   }
 
   async diagnoseStream(trackId: string, quality: Quality): Promise<Record<string, unknown>> {

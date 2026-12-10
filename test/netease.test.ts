@@ -3,21 +3,25 @@ import assert from "node:assert/strict";
 import { loadConfig } from "../src/config.js";
 import { NeteaseProvider } from "../src/providers/netease.js";
 
-test("NetEase search maps Meting results to addon tracks", async () => {
+test("NetEase search uses the official API and maps international songs", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    assert.equal(url.searchParams.get("server"), "netease");
-    assert.equal(url.searchParams.get("type"), "search");
-    assert.equal(url.searchParams.get("id"), "Daft Punk");
-    return new Response(JSON.stringify([{
+    assert.equal(url.href, "https://music.163.com/api/search/get");
+    assert.equal(init?.method, "POST");
+    const params = new URLSearchParams(String(init?.body));
+    assert.equal(params.get("s"), "Daft Punk");
+    assert.equal(params.get("type"), "1");
+    assert.equal(params.get("limit"), "20");
+    assert.equal(params.get("offset"), "0");
+    assert.equal(new Headers(init?.headers).get("referer"), "https://music.163.com/");
+    return new Response(JSON.stringify({ result: { songs: [{
+      id: 123456,
       name: "Get Lucky",
-      artist: "Daft Punk",
-      album: "Random Access Memories",
-      url: "https://api.example/meting/?type=url&id=123456",
-      pic: "https://img.example/cover.jpg",
-      duration: 369000,
-    }]), { headers: { "Content-Type": "application/json" } });
+      artists: [{ name: "Daft Punk" }, { name: "Pharrell Williams" }],
+      album: { name: "Random Access Memories", picUrl: "https://img.example/cover.jpg" },
+      dt: 369000,
+    }] } }), { headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
 
   try {
@@ -26,7 +30,8 @@ test("NetEase search maps Meting results to addon tracks", async () => {
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0].upstreamId, "123456");
     assert.equal(tracks[0].title, "Get Lucky");
-    assert.equal(tracks[0].artist, "Daft Punk");
+    assert.equal(tracks[0].artist, "Daft Punk, Pharrell Williams");
+    assert.equal(tracks[0].album, "Random Access Memories");
     assert.equal(tracks[0].duration, 369);
     assert.equal(tracks[0].artworkURL, "https://img.example/cover.jpg");
   } finally {
@@ -110,14 +115,22 @@ test("NetEase defaults to the same Meting API used for the verified FLAC test", 
   assert.equal(config.neteaseBaseUrl, "https://api.qijieya.cn/meting/");
 });
 
-test("primary provider searches NetEase first and wraps its track IDs", async () => {
+test("root provider falls through to official NetEase search and wraps its track IDs", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
-    assert.equal(url.hostname, "api.qijieya.cn");
-    assert.equal(url.searchParams.get("type"), "search");
-    return new Response(JSON.stringify([{ id: 1820944399, name: "Primary Test Song", artist: "Test Artist", pic: "https://img.example/primary.jpg" }]),
-      { headers: { "Content-Type": "application/json" } });
+    if (url.hostname !== "music.163.com") throw new Error("Force earlier root providers to fall through");
+    assert.equal(url.pathname, "/api/search/get");
+    assert.equal(init?.method, "POST");
+    const params = new URLSearchParams(String(init?.body));
+    assert.equal(params.get("s"), "Primary Test Song");
+    return new Response(JSON.stringify({ result: { songs: [{
+      id: 1820944399,
+      name: "Primary Test Song",
+      artists: [{ name: "Test Artist" }],
+      album: { name: "Test Album", picUrl: "https://img.example/primary.jpg" },
+      dt: 180000,
+    }] } }), { headers: { "Content-Type": "application/json" } });
   }) as typeof fetch;
   try {
     const { PrimaryFallbackProvider } = await import("../src/providers/primary-fallback.js");
@@ -125,7 +138,11 @@ test("primary provider searches NetEase first and wraps its track IDs", async ()
     const tracks = await provider.search("Primary Test Song", "LOSSLESS", "auto");
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0]?.title, "Primary Test Song");
+    assert.equal(tracks[0]?.artist, "Test Artist");
     assert.match(tracks[0]?.upstreamId ?? "", /^primary1_/);
+    const payload = JSON.parse(Buffer.from((tracks[0]?.upstreamId ?? "").slice(9), "base64url").toString("utf8"));
+    assert.equal(payload.source, "netease");
+    assert.equal(payload.id, "1820944399");
   } finally { globalThis.fetch = originalFetch; }
 });
 
