@@ -43,7 +43,7 @@ Check `/health` for `{"ok":true}`, then add the base Worker URL in Echo Music â†
 | `/g/stream/<id>` | NetEase stream resolution |
 | `/health` | Worker health check |
 
-Muzo is the primary source on `/`. If its search or verified FLAC stream is unavailable, the addon tries NetEase, then JOOX. ArcoD and Monochrome are intentionally excluded from the root search and stream fallback chain for now; their isolated `/h` and `/c` routes remain available for independent testing. Cross-provider stream fallback requires matching metadata (ISRC where available, otherwise title, artist, and compatible duration) to avoid substituting a different recording. NetEase uses the configured Meting-compatible API and is also exposed independently at `/g`.
+Muzo is the primary source on `/`. If Muzo returns no usable songs, the addon tries NetEase, then JOOX. ArcoD and Monochrome are intentionally excluded from root search and stream resolution for now; their isolated `/h` and `/c` routes remain available for independent testing. Streams are resolved through the same provider that supplied the search result, avoiding provider-ID or audio-proxy mismatches. NetEase uses its official catalog search and the configured Meting-compatible API for stream resolution, and is also exposed independently at `/g`.
 
 ## Development and tests
 
