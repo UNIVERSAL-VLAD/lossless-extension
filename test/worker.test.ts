@@ -29,7 +29,7 @@ test("root searches Muzo, then NetEase and JOOX, without querying disabled ArcoD
       assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
       return Response.json({ sections: [] });
     }
-    if (url.hostname === "api.qijieya.cn") return Response.json([]);
+    if (url.hostname === "music.163.com") return Response.json({ result: { songs: [] } });
     if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
     throw new Error("Unexpected request from disabled or unknown provider: " + url);
   }) as typeof fetch;
@@ -44,7 +44,7 @@ test("root searches Muzo, then NetEase and JOOX, without querying disabled ArcoD
     assert.deepEqual(body.tracks, []);
     assert.deepEqual(requested, [
       "data.kouzu.in/api/v1/ytm/search",
-      "api.qijieya.cn/",
+      "music.163.com/api/search/get",
       "music-api.gdstudio.xyz/api.php",
     ]);
   } finally {
@@ -63,7 +63,7 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
       assert.equal(new Headers(init?.headers).get("X-API-Key"), "test-muzo-key");
       return Response.json({ sections: [] });
     }
-    if (url.hostname === "api.qijieya.cn") return Response.json([]);
+    if (url.hostname === "music.163.com") return Response.json({ result: { songs: [] } });
     if (url.hostname === "music-api.gdstudio.xyz") {
       const type = url.searchParams.get("types");
       if (type === "search") return Response.json([{
@@ -97,7 +97,7 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
     assert.equal(body.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
     assert.deepEqual(requested.slice(0, 4), [
       "data.kouzu.inundefined",
-      "api.qijieya.cnundefined",
+      "music.163.comundefined",
       "music-api.gdstudio.xyzsearch",
       "music-api.gdstudio.xyzpic",
     ]);
