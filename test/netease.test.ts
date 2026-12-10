@@ -140,7 +140,9 @@ test("root provider falls through to official NetEase search and wraps its track
     assert.equal(tracks[0]?.title, "Primary Test Song");
     assert.equal(tracks[0]?.artist, "Test Artist");
     assert.match(tracks[0]?.upstreamId ?? "", /^primary1_/);
-    assert.match(tracks[0]?.upstreamId ?? "", /netease/);
+    const payload = JSON.parse(Buffer.from((tracks[0]?.upstreamId ?? "").slice(9), "base64url").toString("utf8"));
+    assert.equal(payload.source, "netease");
+    assert.equal(payload.id, "1820944399");
   } finally { globalThis.fetch = originalFetch; }
 });
 
