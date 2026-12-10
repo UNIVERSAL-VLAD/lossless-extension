@@ -149,7 +149,7 @@ export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTra
 
 function artistTokens(value?: string): string[] {
   if (!value) return [];
-  return value.split(/[,;、/&+]\\s*/u)
+  return value.split(/[,;、/&+]\s*/u)
     .map(part => normalizeTrackText(part))
     .filter(Boolean);
 }
@@ -160,7 +160,7 @@ function normalizeIsrc(value?: string): string {
 
 export function normalizeTrackText(value: string): string {
   return value.normalize('NFKC').toLowerCase().normalize('NFD')
-    .replace(/(?<=\\p{Script=Latin})\\p{M}/gu, '')
+    .replace(/(?<=\p{Script=Latin})\p{M}/gu, '')
     .normalize('NFC')
-    .replace(/[^\\p{L}\\p{N}]/gu, '');
+    .replace(/[^\p{L}\p{N}]/gu, '');
 }
