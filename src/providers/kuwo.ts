@@ -54,7 +54,8 @@ export class KuwoProvider implements QobuzProvider {
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kuwo:')) return null;
-    const id = trackId.slice(6);
+    const [id, durationPart] = trackId.slice(6).split(':');
+    const expectedDuration = positiveNumber(durationPart);
     if (!/^\w[\w-]{0,127}$/.test(id)) return null;
 
     for (const resolver of RESOLVERS) {
