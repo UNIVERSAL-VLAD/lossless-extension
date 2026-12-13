@@ -85,3 +85,13 @@ The default addon at `/` uses the temporary Muzo → NetEase → JOOX fallback c
 | `/n` | Muzo Data (YouTube Music + verified FLAC) |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
+
+
+## New isolated providers (experimental)
+
+| Route | Provider | Scope |
+|---|---|---|
+| `/s` | Kuwo | Public catalog search; only rows marked FLAC are returned. Stream URLs are accepted only after the actual FLAC STREAMINFO header is verified. |
+| `/t` | Kugou | Public catalog search; only rows with a Super Quality hash are returned. Stream URLs are accepted only after the actual FLAC STREAMINFO header is verified. |
+
+Both providers are isolated from `/` and from each other. They use public third-party resolver endpoints; availability and catalog access can change. If a resolver requires an account, returns a lossy format, or does not provide a valid FLAC stream, the provider returns no playable stream rather than labelling it lossless. Browser test pages: `/s/web` and `/t/web`.
