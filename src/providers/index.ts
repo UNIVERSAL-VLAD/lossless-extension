@@ -9,10 +9,12 @@ import { RemoteAddonProvider } from './remote-addon.js';
 import { PublicFallbackProvider } from './public-fallback.js';
 import { JooxProvider } from './joox.js';
 import { MuzoProvider } from './muzo.js';
+import { KuwoProvider } from './kuwo.js';
+import { KugouProvider } from './kugou.js';
 
 export type IsolatedSource =
   | 'qobuzdl' | 'lastbabe' | 'monochrome' | 'deezer' | 'eljohnzc'
-  | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo' | 'joox' | 'muzo';
+  | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo' | 'joox' | 'muzo' | 'kuwo' | 'kugou';
 
 export function createProvider(config: Config): QobuzProvider {
   // Keep the normal addon unchanged: Monochrome only, with no cross-source fallback.
@@ -23,6 +25,8 @@ export function createSourceProvider(config: Config, source: IsolatedSource): Qo
   switch (source) {
     case 'joox': return new JooxProvider();
     case 'muzo': return new MuzoProvider(config.muzoApiKey);
+    case 'kuwo': return new KuwoProvider();
+    case 'kugou': return new KugouProvider();
     case 'qobuzdl': return new QobuzDlProvider(config);
     case 'lastbabe': return new LastBabeProvider(config);
     case 'monochrome': return new MonochromeProvider(config);
