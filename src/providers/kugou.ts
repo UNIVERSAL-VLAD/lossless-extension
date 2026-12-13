@@ -67,7 +67,7 @@ export class KugouProvider implements QobuzProvider {
     const inspected = await inspectFlac(audio);
     if (!inspected) return null;
     return {
-      url: audio.toString(), format: 'flac', codec: 'flac', container: 'flac',
+      url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
       quality: 'LOSSLESS', manifest: 'none', encrypted: false,
       sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
     };
@@ -101,7 +101,7 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
-async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
     redirect: 'follow',
@@ -134,5 +134,5 @@ async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: nu
   const duration = totalSamples / sampleRate;
   const match = response.headers.get('content-range')?.match(/\/(\d+)$/);
   const size = match ? Number(match[1]) : positiveNumber(response.headers.get('content-length'));
-  return { sampleRate, bitDepth, bitrate: size ? Math.round(size * 8 / duration / 1000) : undefined };
+  return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: size ? Math.round(size * 8 / duration / 1000) : undefined };
 }
