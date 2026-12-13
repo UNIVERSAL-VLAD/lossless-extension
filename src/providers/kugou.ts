@@ -17,7 +17,7 @@ export class KugouProvider implements QobuzProvider {
     });
     if (!response.ok) throw new Error('KUGOU_SEARCH_HTTP_' + response.status);
     const body: unknown = await response.json().catch(() => null);
-    if (!isRecord(body) || (Number(body.status) !== 1 && Number(body.errcode ?? 0) !== 0))
+    if (!isRecord(body) || !(Number(body.status) === 1 || (body.status === undefined && Number(body.errcode ?? 0) === 0)))
       throw new Error('KUGOU_SEARCH_INVALID_RESPONSE');
     const data = isRecord(body.data) ? body.data : {};
     if (!Array.isArray(data.info)) return [];
@@ -34,7 +34,7 @@ export class KugouProvider implements QobuzProvider {
       const cover = isRecord(row.trans_param) ? stringValue(row.trans_param.union_cover) : undefined;
       const artworkURL = kugouArtwork(cover) ?? kugouArtwork(stringValue(row.album_sizable_cover));
       return [{
-        upstreamId: 'kugou:' + hash,
+        upstreamId: 'kugou:' + hash + (duration ? ':' + duration : ''),
         title: cleanText(title),
         artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
         album: cleanText(stringValue(row.album_name) ?? ''),
@@ -48,7 +48,8 @@ export class KugouProvider implements QobuzProvider {
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kugou:')) return null;
-    const hash = trackId.slice(6);
+    const [hash, durationPart] = trackId.slice(6).split(':');
+    const expectedDuration = positiveNumber(durationPart);
     if (!/^[a-f0-9]{16,64}$/i.test(hash)) return null;
     const url = new URL(RESOLVER);
     url.searchParams.set('source', 'kg');
@@ -64,7 +65,7 @@ export class KugouProvider implements QobuzProvider {
       return null;
     const audio = safeKugouUrl(body.url);
     if (!audio) return null;
-    const inspected = await inspectFlac(audio);
+    const inspected = await inspectFlac(audio, expectedDuration);
     if (!inspected) return null;
     return {
       url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
@@ -101,7 +102,7 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
-async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
     redirect: 'follow',
@@ -132,6 +133,7 @@ async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number;
   const totalSamples = Number(packed & 0xfffffffffn);
   if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth)) return null;
   const duration = totalSamples / sampleRate;
+  if (expectedDuration && Math.abs(duration - expectedDuration) > Math.max(5, expectedDuration * 0.03)) return null;
   const match = response.headers.get('content-range')?.match(/\/(\d+)$/);
   const size = match ? Number(match[1]) : positiveNumber(response.headers.get('content-length'));
   return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: size ? Math.round(size * 8 / duration / 1000) : undefined };
