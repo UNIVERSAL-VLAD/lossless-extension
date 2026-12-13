@@ -86,7 +86,7 @@ export class KuwoProvider implements QobuzProvider {
         const inspected = await inspectFlac(audio);
         if (!inspected) continue;
         return {
-          url: audio.toString(), format: 'flac', codec: 'flac', container: 'flac',
+          url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
           quality: 'LOSSLESS', manifest: 'none', encrypted: false,
           sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth,
           bitrate: inspected.bitrate,
@@ -128,7 +128,7 @@ function kuwoArtwork(value: unknown): string | undefined {
 }
 function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
   if (typeof value !== 'string') return undefined;
-  try { const url = new URL(value); return url.protocol === 'https:' && hostCheck(url.hostname) ? url : undefined; }
+  try { const url = new URL(value); return url.protocol === 'https:' && (hostCheck(url.hostname) || (url.hostname === 'yy.kxwa.top' && /^\\/kwplay\\.php$/i.test(url.pathname))) ? url : undefined; }
   catch { return undefined; }
 }
 function isKuwoAudioHost(host: string): boolean {
@@ -139,13 +139,14 @@ function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
 
-async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
     redirect: 'follow',
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if ((!response.ok && response.status !== 206) || !isKuwoAudioHost(new URL(response.url || url).hostname)) {
+  const finalUrl = new URL(response.url || url);
+  if ((!response.ok && response.status !== 206) || !isKuwoAudioHost(finalUrl.hostname)) {
     await response.body?.cancel();
     return null;
   }
@@ -171,7 +172,7 @@ async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: nu
   const duration = totalSamples / sampleRate;
   const totalBytes = parseTotalBytes(response.headers.get('content-range')) ??
     positiveNumber(response.headers.get('content-length'));
-  return { sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
+  return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
 }
 function parseTotalBytes(value: string | null): number | undefined {
   const match = value?.match(/\/(\d+)$/);
