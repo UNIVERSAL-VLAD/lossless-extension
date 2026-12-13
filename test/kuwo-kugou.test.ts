@@ -40,7 +40,7 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     const provider = new KuwoProvider();
     const tracks = await provider.search('Aurora Demo Artist', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
-    assert.equal(tracks[0].upstreamId, 'kuwo:12345');
+    assert.equal(tracks[0].upstreamId, 'kuwo:12345:180');
     const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
     assert.equal(stream?.codec, 'flac');
     assert.equal(stream?.sampleRate, 96000);
@@ -85,7 +85,7 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
     const provider = new KugouProvider();
     const tracks = await provider.search('Amber Horizon', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
-    assert.equal(tracks[0].upstreamId, 'kugou:aa11bb22cc33dd44ee55ff6677889900');
+    assert.equal(tracks[0].upstreamId, 'kugou:aa11bb22cc33dd44ee55ff6677889900:200');
     const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
     assert.equal(stream?.codec, 'flac');
     assert.equal(stream?.sampleRate, 44100);
@@ -102,5 +102,25 @@ test('Kugou does not accept a lossy or encrypted resolver response', async () =>
   }) as typeof fetch;
   try {
     assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900', 'LOSSLESS', 'auto'), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kuwo and Kugou reject short previews when catalog duration is known', async () => {
+  const originalFetch = globalThis.fetch;
+  const short = flacHeader(44100, 16, 30);
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('yy.kxwa.top/lx/api')) {
+      if (url.includes('source=kw')) return json({ code: 200, format: 'flac', url: 'https://kwcdn.kuwo.cn/audio/preview.flac' });
+      return json({ code: 200, format: 'flac', url: 'https://fsandroid.tx.kugou.com/down/preview.flac' });
+    }
+    if (url.includes('preview.flac')) {
+      return new Response(short, { status: 206, headers: { 'content-range': 'bytes 0-41/4000000', 'content-type': 'audio/flac' } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await new KuwoProvider().getStream('kuwo:12345:180', 'LOSSLESS', 'auto'), null);
+    assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900:200', 'LOSSLESS', 'auto'), null);
   } finally { globalThis.fetch = originalFetch; }
 });
