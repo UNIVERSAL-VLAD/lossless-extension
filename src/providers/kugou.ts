@@ -123,12 +123,12 @@ async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: nu
     }
   } finally { await reader.cancel().catch(() => undefined); }
   if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b)) return null;
-  const packed = (BigInt(bytes[27]) << 56n) | (BigInt(bytes[28]) << 48n) |
-    (BigInt(bytes[29]) << 40n) | (BigInt(bytes[30]) << 32n) |
-    (BigInt(bytes[31]) << 24n) | (BigInt(bytes[32]) << 16n) |
-    (BigInt(bytes[33]) << 8n) | BigInt(bytes[34]);
+  const packed = (BigInt(bytes[18]) << 56n) | (BigInt(bytes[19]) << 48n) |
+    (BigInt(bytes[20]) << 40n) | (BigInt(bytes[21]) << 32n) |
+    (BigInt(bytes[22]) << 24n) | (BigInt(bytes[23]) << 16n) |
+    (BigInt(bytes[24]) << 8n) | BigInt(bytes[25]);
   const sampleRate = Number((packed >> 44n) & 0xfffffn);
-  const bitDepth = Number(((packed >> 36n) & 7n) + 1n);
+  const bitDepth = Number(((packed >> 36n) & 31n) + 1n);
   const totalSamples = Number(packed & 0xfffffffffn);
   if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth)) return null;
   const duration = totalSamples / sampleRate;
