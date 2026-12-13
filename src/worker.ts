@@ -82,6 +82,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   get(/^\/n\/web\/?$/, async () => new Response(muzoWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
+  get(/^\/s\/web\/?$/, async () => new Response(kuwoWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/t\/web\/?$/, async () => new Response(kugouWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
 
   const registerAddon = (prefix: string, provider: QobuzProvider, manifest: { id: string; name: string; version: string }) => {
     // Opening /g directly should show the NetEase addon manifest.
@@ -343,7 +349,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/k", createSourceProvider(config, "archive"), manifests.archive);
   registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
-  registerAddon("/n", createSourceProvider(config, "muzo"), manifests.muzo);\n  registerAddon("/s", createSourceProvider(config, "kuwo"), manifests.kuwo);\n  registerAddon("/t", createSourceProvider(config, "kugou"), manifests.kugou);
+  registerAddon("/n", createSourceProvider(config, "muzo"), manifests.muzo);
+  registerAddon("/s", createSourceProvider(config, "kuwo"), manifests.kuwo);
+  registerAddon("/t", createSourceProvider(config, "kugou"), manifests.kugou);
   return routes;
 }
 
