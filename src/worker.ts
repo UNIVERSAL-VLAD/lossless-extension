@@ -9,10 +9,6 @@ import { NeteaseProvider } from "./providers/netease.js";
 import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
-import { parseFlacStreamInfo } from "./bitchord/flac.js";
-import { parseByteRangeHeader, parseContentRangeHeader } from "./bitchord/range.js";
-import { scoreTrackMatch } from "./bitchord/matching.js";
-import { SourceHealthRegistry } from "./bitchord/health.js";
 
 export interface Env extends Environment {}
 
@@ -20,7 +16,6 @@ type Handler = (query: URLSearchParams, params: string[], request: Request) => P
 interface Route { pattern: RegExp; handler: Handler; }
 
 let cachedRoutes: Route[] | undefined;
-const sourceHealth = new SourceHealthRegistry();
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
@@ -59,60 +54,6 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
-
-  get(/^\/r\/health$/, async (params) => {
-    const source = params.get("source")?.trim() || undefined;
-    if (source && source.length > 40) throw badRequest("source must be 40 characters or fewer");
-    return json({ sources: sourceHealth.snapshot(source) }, 200, { "Cache-Control": "no-store" });
-  });
-
-
-  // BitChord-derived, provider-independent diagnostics. Each utility has its own
-  // letter route so these endpoints never register as audio providers.
-  get(/^\/o\/inspect$/, async (params) => {
-    const encoded = params.get("data") ?? "";
-    if (!encoded || encoded.length > 12000) throw badRequest("data must be base64url FLAC header bytes (max 9 KB)");
-    let bytes: Uint8Array;
-    try {
-      const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
-      const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
-      bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
-    } catch {
-      throw badRequest("data must be valid base64url");
-    }
-    const totalBytes = Number(params.get("size") ?? 0);
-    const duration = Number(params.get("duration") ?? 0);
-    if (!Number.isFinite(totalBytes) || totalBytes < 0 || !Number.isFinite(duration) || duration < 0)
-      throw badRequest("size and duration must be non-negative numbers");
-    const info = parseFlacStreamInfo(bytes, totalBytes, duration);
-    return json({ valid: Boolean(info), info }, info ? 200 : 422, { "Cache-Control": "no-store" });
-  });
-
-  get(/^\/p\/range$/, async (params) => {
-    const size = Number(params.get("size"));
-    if (!Number.isSafeInteger(size) || size <= 0) throw badRequest("size must be a positive integer");
-    return json({
-      range: parseByteRangeHeader(params.get("range"), size),
-      contentRange: parseContentRangeHeader(params.get("contentRange")),
-    }, 200, { "Cache-Control": "no-store" });
-  });
-
-  get(/^\/q\/score$/, async (params) => {
-    const candidateTitle = params.get("candidateTitle") ?? "";
-    const targetTitle = params.get("title") ?? "";
-    const targetArtist = params.get("artist") ?? "";
-    const query = params.get("q") ?? "";
-    if (!candidateTitle.trim()) throw badRequest("candidateTitle is required");
-    if ([candidateTitle, targetTitle, targetArtist, query].some((value) => value.length > 300))
-      throw badRequest("text parameters must be 300 characters or fewer");
-    const score = scoreTrackMatch({
-      title: candidateTitle,
-      artist: params.get("candidateArtist") ?? "",
-      album: params.get("album") ?? "",
-    }, { title: targetTitle, artist: targetArtist, query });
-    return json({ score }, 200, { "Cache-Control": "no-store" });
-  });
-
 
   // Independent browser test pages; addon roots remain JSON manifests.
   const providerWebPage = (prefix: string, name: string) => homePage
@@ -166,18 +107,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
-      const searchStartedAt = Date.now();
       try {
-        const foundTracks = await provider.search(query, quality, atmos);
-        sourceHealth.record(prefix || "root", Date.now() - searchStartedAt, true, 200, "search");
-        const tracks = foundTracks.flatMap(track => {
+        const tracks = (await provider.search(query, quality, atmos)).flatMap(track => {
           try { return [normalizeTrack(track, config.idSecret)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
         return json({ tracks }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       } catch (error) {
-        const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 502;
-        sourceHealth.record(prefix || "root", Date.now() - searchStartedAt, false, status, "search");
         const stale = searchCache.getStale(key);
         if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "public, max-age=10, s-maxage=30, stale-while-revalidate=120" });
         throw error;
@@ -207,16 +143,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
-      const streamStartedAt = Date.now();
-      let stream;
-      try {
-        stream = await provider.getStream(upstreamId, quality, atmos);
-        sourceHealth.record(prefix || "root", Date.now() - streamStartedAt, Boolean(stream), stream ? 200 : 404, "stream");
-      } catch (error) {
-        const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 502;
-        sourceHealth.record(prefix || "root", Date.now() - streamStartedAt, false, status, "stream");
-        throw error;
-      }
+      const stream = await provider.getStream(upstreamId, quality, atmos);
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
