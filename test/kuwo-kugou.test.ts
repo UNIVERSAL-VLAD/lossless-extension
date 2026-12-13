@@ -1,0 +1,106 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { KuwoProvider } from '../src/providers/kuwo.js';
+import { KugouProvider } from '../src/providers/kugou.js';
+
+function flacHeader(sampleRate = 44100, bitDepth = 16, duration = 180): Uint8Array {
+  const bytes = new Uint8Array(42);
+  bytes.set([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22], 0);
+  bytes[8] = 0x10; bytes[9] = 0x00; bytes[10] = 0x10; bytes[11] = 0x00;
+  const totalSamples = BigInt(sampleRate * duration);
+  const packed = (BigInt(sampleRate) << 44n) | (1n << 41n) |
+    (BigInt(bitDepth - 1) << 36n) | totalSamples;
+  for (let i = 0; i < 8; i++) bytes[18 + i] = Number((packed >> BigInt((7 - i) * 8)) & 0xffn);
+  return bytes;
+}
+
+function json(data: unknown): Response {
+  return new Response(JSON.stringify(data), { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO', async () => {
+  const originalFetch = globalThis.fetch;
+  const header = flacHeader(96000, 24, 180);
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input); calls.push(url);
+    if (url.includes('search.kuwo.cn/r.s')) {
+      return new Response(JSON.stringify({ abslist: [
+        { DC_TARGETID: '12345', SONGNAME: 'Aurora', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'ALFLAC', MINFO: 'format:flac,size:30Mb' },
+        { DC_TARGETID: '12346', SONGNAME: 'Lossy only', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'MP3', MINFO: 'format:mp3,size:8Mb' },
+      ] }), { status: 200 });
+    }
+    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'flac', url: 'https://kwcdn.kuwo.cn/audio/test.flac' });
+    if (url.includes('kwcdn.kuwo.cn/audio/test.flac')) {
+      return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/30000000', 'content-type': 'audio/flac' } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new KuwoProvider();
+    const tracks = await provider.search('Aurora Demo Artist', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].upstreamId, 'kuwo:12345');
+    const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
+    assert.equal(stream?.codec, 'flac');
+    assert.equal(stream?.sampleRate, 96000);
+    assert.equal(stream?.bitDepth, 24);
+    assert.equal(calls.some(url => url.includes('source=kw')), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kuwo rejects a resolver result that is not a real FLAC stream', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'mp3', url: 'https://kwcdn.kuwo.cn/audio/not-flac.mp3' });
+    if (url.includes('haitangw.net')) return json({ code: 200, data: { url: 'https://kwcdn.kuwo.cn/audio/not-flac.mp3' } });
+    if (url.includes('nxinxz.com')) return json({ code: 200, data: { url: 'https://kwcdn.kuwo.cn/audio/not-flac.mp3' } });
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await new KuwoProvider().getStream('kuwo:12345', 'LOSSLESS', 'auto'), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kugou filters MP3-only rows and verifies real FLAC before returning a stream', async () => {
+  const originalFetch = globalThis.fetch;
+  const header = flacHeader(44100, 16, 200);
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('mobiles.kugou.com/api/v3/search/song')) {
+      assert.equal(url.includes('keyword=Amber%20Horizon'), true);
+      return json({ status: 1, data: { info: [
+        { hash: 'aa11bb22cc33dd44ee55ff6677889900', sqhash: '11223344556677889900aabbccddeeff', songname: 'Amber Horizon', singername: 'Demo Duo', duration: 200, sqfilesize: 25000000 },
+        { hash: 'bb11bb22cc33dd44ee55ff6677889900', sqhash: '', songname: 'MP3 only', singername: 'Demo Duo', duration: 200 },
+      ] } });
+    }
+    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'flac', url: 'https://fsandroid.tx.kugou.com/down/amber.flac' });
+    if (url.includes('fsandroid.tx.kugou.com/down/amber.flac')) {
+      return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/25000000', 'content-type': 'audio/flac' } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new KugouProvider();
+    const tracks = await provider.search('Amber Horizon', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].upstreamId, 'kugou:aa11bb22cc33dd44ee55ff6677889900');
+    const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
+    assert.equal(stream?.codec, 'flac');
+    assert.equal(stream?.sampleRate, 44100);
+    assert.equal(stream?.bitDepth, 16);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kugou does not accept a lossy or encrypted resolver response', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'kgm', url: 'https://fsandroid.tx.kugou.com/down/track.kgm' });
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900', 'LOSSLESS', 'auto'), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
