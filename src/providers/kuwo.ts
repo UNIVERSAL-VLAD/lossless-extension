@@ -40,7 +40,7 @@ export class KuwoProvider implements QobuzProvider {
       const duration = positiveNumber(row.DURATION);
       const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC);
       return [{
-        upstreamId: 'kuwo:' + id,
+        upstreamId: 'kuwo:' + id + (duration ? ':' + duration : ''),
         title: cleanText(title),
         artist: cleanText(stringValue(row.ARTIST) ?? 'Kuwo'),
         album: cleanText(stringValue(row.ALBUM) ?? ''),
@@ -83,7 +83,7 @@ export class KuwoProvider implements QobuzProvider {
         if (doc.code !== undefined && Number(doc.code) !== 200) continue;
         const audio = safeAudioUrl(doc.url, isKuwoAudioHost);
         if (!audio) continue;
-        const inspected = await inspectFlac(audio);
+        const inspected = await inspectFlac(audio, expectedDuration);
         if (!inspected) continue;
         return {
           url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
@@ -139,7 +139,7 @@ function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
 
-async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
     redirect: 'follow',
@@ -170,6 +170,7 @@ async function inspectFlac(url: URL): Promise<{ url: string; sampleRate: number;
   const totalSamples = Number(packed & 0xfffffffffn);
   if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth)) return null;
   const duration = totalSamples / sampleRate;
+  if (expectedDuration && Math.abs(duration - expectedDuration) > Math.max(5, expectedDuration * 0.03)) return null;
   const totalBytes = parseTotalBytes(response.headers.get('content-range')) ??
     positiveNumber(response.headers.get('content-length'));
   return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
