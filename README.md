@@ -105,3 +105,8 @@ audio catalog or bypass provider authentication:
 All three routes are diagnostic/helper endpoints, not Echo addon manifests. They
 are intentionally assigned separate letter prefixes so future provider addons
 can receive their own independent prefixes without colliding with these tools.
+
+
+| `/r/health` | Report in-memory per-route EWMA latency, failures, circuit-breaker state, and effective score. Add `?source=%2Fg` to inspect one route. |
+
+The source-health registry is isolate-local and resets when Cloudflare replaces a Worker isolate; it is diagnostic/ranking state, not durable telemetry.

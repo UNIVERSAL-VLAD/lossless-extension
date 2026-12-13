@@ -4,6 +4,7 @@ import { parseFlacStreamInfo, estimateBitrateKbps } from "../src/bitchord/flac.j
 import { parseByteRangeHeader, parseContentRangeHeader } from "../src/bitchord/range.js";
 import { scoreTrackMatch } from "../src/bitchord/matching.js";
 import worker from "../src/worker.js";
+import { SourceHealthRegistry } from "../src/bitchord/health.js";
 
 function flacHeader(sampleRate = 44100, channels = 2, bitDepth = 16, durationSeconds = 120): Uint8Array {
   const bytes = new Uint8Array(42);
@@ -79,4 +80,29 @@ test("independent BitChord utilities are exposed on separate letter routes", asy
   const scoreResponse = await worker.fetch(new Request("https://worker.example/q/score?candidateTitle=Instant%20Crush&candidateArtist=Daft%20Punk&title=Instant%20Crush&artist=Daft%20Punk"), {});
   assert.equal(scoreResponse.status, 200);
   assert.ok(((await scoreResponse.json()) as { score: number }).score > 0);
+});
+
+test("source health EWMA opens and recovers its circuit breaker", () => {
+  const health = new SourceHealthRegistry();
+  health.record("provider-a", 500, false, 503, "search", 1_000);
+  health.record("provider-a", 700, false, 503, "search", 2_000);
+  health.record("provider-a", 900, false, 503, "search", 3_000);
+  assert.equal(health.isOpen("provider-a", 3_001), true);
+  assert.equal(health.snapshot("provider-a", 3_001)[0]?.circuitOpen, true);
+  assert.equal(health.isOpen("provider-a", 63_001), false);
+});
+
+test("rate-limited sources receive a shorter cooldown", () => {
+  const health = new SourceHealthRegistry();
+  health.record("provider-b", 100, false, 429, "stream", 10_000);
+  health.record("provider-b", 100, false, 429, "stream", 10_100);
+  assert.equal(health.isOpen("provider-b", 10_101), true);
+  assert.equal(health.isOpen("provider-b", 30_101), false);
+});
+
+test("health metrics are exposed on their own /r route", async () => {
+  const response = await worker.fetch(new Request("https://worker.example/r/health"), {});
+  assert.equal(response.status, 200);
+  const body = await response.json() as { sources: unknown[] };
+  assert.ok(Array.isArray(body.sources));
 });
