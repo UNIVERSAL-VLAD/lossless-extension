@@ -12,6 +12,7 @@ import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 import { parseFlacStreamInfo } from "./bitchord/flac.js";
 import { parseByteRangeHeader, parseContentRangeHeader } from "./bitchord/range.js";
 import { scoreTrackMatch } from "./bitchord/matching.js";
+import { SourceHealthRegistry } from "./bitchord/health.js";
 
 export interface Env extends Environment {}
 
@@ -19,6 +20,7 @@ type Handler = (query: URLSearchParams, params: string[], request: Request) => P
 interface Route { pattern: RegExp; handler: Handler; }
 
 let cachedRoutes: Route[] | undefined;
+const sourceHealth = new SourceHealthRegistry();
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
@@ -57,6 +59,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
+
+  get(/^\/r\/health$/, async (params) => {
+    const source = params.get("source")?.trim() || undefined;
+    if (source && source.length > 40) throw badRequest("source must be 40 characters or fewer");
+    return json({ sources: sourceHealth.snapshot(source) }, 200, { "Cache-Control": "no-store" });
+  });
+
 
   // BitChord-derived, provider-independent diagnostics. Each utility has its own
   // letter route so these endpoints never register as audio providers.
@@ -157,13 +166,18 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
+      const searchStartedAt = Date.now();
       try {
-        const tracks = (await provider.search(query, quality, atmos)).flatMap(track => {
+        const foundTracks = await provider.search(query, quality, atmos);
+        sourceHealth.record(prefix || "root", Date.now() - searchStartedAt, true, 200, "search");
+        const tracks = foundTracks.flatMap(track => {
           try { return [normalizeTrack(track, config.idSecret)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
         return json({ tracks }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       } catch (error) {
+        const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 502;
+        sourceHealth.record(prefix || "root", Date.now() - searchStartedAt, false, status, "search");
         const stale = searchCache.getStale(key);
         if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "public, max-age=10, s-maxage=30, stale-while-revalidate=120" });
         throw error;
@@ -193,7 +207,16 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
-      const stream = await provider.getStream(upstreamId, quality, atmos);
+      const streamStartedAt = Date.now();
+      let stream;
+      try {
+        stream = await provider.getStream(upstreamId, quality, atmos);
+        sourceHealth.record(prefix || "root", Date.now() - streamStartedAt, Boolean(stream), stream ? 200 : 404, "stream");
+      } catch (error) {
+        const status = typeof (error as { status?: unknown })?.status === "number" ? (error as { status: number }).status : 502;
+        sourceHealth.record(prefix || "root", Date.now() - streamStartedAt, false, status, "stream");
+        throw error;
+      }
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
