@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { KuwoProvider } from '../src/providers/kuwo.js';
 import { KugouProvider } from '../src/providers/kugou.js';
+import worker from '../src/worker.js';
 
 function flacHeader(sampleRate = 44100, bitDepth = 16, duration = 180): Uint8Array {
   const bytes = new Uint8Array(42);
@@ -123,4 +124,18 @@ test('Kuwo and Kugou reject short previews when catalog duration is known', asyn
     assert.equal(await new KuwoProvider().getStream('kuwo:12345:180', 'LOSSLESS', 'auto'), null);
     assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900:200', 'LOSSLESS', 'auto'), null);
   } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kuwo and Kugou are registered as separate Echo addon routes', async () => {
+  const env = { QOBUZ_ID_SECRET: 'test-secret' };
+  const kuwo = await worker.fetch(new Request('https://example.workers.dev/s'), env);
+  const kugou = await worker.fetch(new Request('https://example.workers.dev/t'), env);
+  assert.equal(kuwo.status, 200);
+  assert.equal(kugou.status, 200);
+  assert.equal((await kuwo.json()).name, 'Kuwo FLAC');
+  assert.equal((await kugou.json()).name, 'Kugou FLAC');
+  const kuwoPage = await worker.fetch(new Request('https://example.workers.dev/s/web'), env);
+  const kugouPage = await worker.fetch(new Request('https://example.workers.dev/t/web'), env);
+  assert.equal(kuwoPage.status, 200);
+  assert.equal(kugouPage.status, 200);
 });
