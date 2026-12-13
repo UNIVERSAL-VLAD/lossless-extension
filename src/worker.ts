@@ -33,6 +33,8 @@ const manifests = {
   jamendo: { id: "com.EchoMusic.qobuz.jamendo", name: "Jamendo FLAC", version: "1.0.0" },
   joox: { id: "com.EchoMusic.qobuz.joox", name: "JOOX FLAC", version: "1.0.0" },
   muzo: { id: "com.EchoMusic.qobuz.muzo", name: "Muzo Data FLAC", version: "1.0.0" },
+  kuwo: { id: "com.EchoMusic.qobuz.kuwo", name: "Kuwo FLAC", version: "1.0.0" },
+  kugou: { id: "com.EchoMusic.qobuz.kugou", name: "Kugou FLAC", version: "1.0.0" },
 } as const;
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
@@ -66,6 +68,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   const jooxWebPage = providerWebPage("/m", "JOOX")
     .replaceAll("t.audioQuality || t.format || 'FLAC'", "t.audioQuality || t.format || 'CHECK ON PLAY'");
   const muzoWebPage = providerWebPage("/n", "Muzo Data");
+  const kuwoWebPage = providerWebPage("/s", "Kuwo");
+  const kugouWebPage = providerWebPage("/t", "Kugou");
   get(/^\/g\/web\/?$/, async () => new Response(neteaseWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
@@ -76,6 +80,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
   get(/^\/n\/web\/?$/, async () => new Response(muzoWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/s\/web\/?$/, async () => new Response(kuwoWebPage, {
+    headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
+  }));
+  get(/^\/t\/web\/?$/, async () => new Response(kugouWebPage, {
     headers: { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" },
   }));
 
@@ -340,6 +350,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   registerAddon("/l", createSourceProvider(config, "jamendo"), manifests.jamendo);
   registerAddon("/m", createSourceProvider(config, "joox"), manifests.joox);
   registerAddon("/n", createSourceProvider(config, "muzo"), manifests.muzo);
+  registerAddon("/s", createSourceProvider(config, "kuwo"), manifests.kuwo);
+  registerAddon("/t", createSourceProvider(config, "kugou"), manifests.kugou);
   return routes;
 }
 
