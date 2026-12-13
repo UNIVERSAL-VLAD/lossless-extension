@@ -85,3 +85,23 @@ The default addon at `/` uses the temporary Muzo → NetEase → JOOX fallback c
 | `/n` | Muzo Data (YouTube Music + verified FLAC) |
 
 Each route exposes the usual addon manifest, `search`, and `stream` resources. These routes are isolated: a provider does not silently substitute results or audio from another provider. Jamendo requires the `JAMENDO_CLIENT_ID` Worker variable; without it, Jamendo search returns no results.
+
+
+## BitChord-derived independent utilities
+
+This repository includes adapted, provider-independent media utilities inspired by
+[Unknown2077/bitchord-flac-addon](https://github.com/Unknown2077/bitchord-flac-addon)
+(GPL-3.0-only). The project is distributed under GPL-3.0 as well.
+
+These utilities are isolated from the music-provider routes and do not add a new
+audio catalog or bypass provider authentication:
+
+| Route | Purpose |
+|---|---|
+| `/o/inspect?data=<base64url>&size=<bytes>&duration=<seconds>` | Inspect a FLAC STREAMINFO header and report codec, sample rate, bit depth, channels, duration, and Hi-Res status. |
+| `/p/range?size=<bytes>&range=bytes%3D0-1023&contentRange=bytes%200-1023%2F5000` | Parse a single HTTP byte range and an upstream Content-Range header. Multi-range requests are marked for full-response fallback. |
+| `/q/score?candidateTitle=...&candidateArtist=...&title=...&artist=...` | Return a title/artist relevance score for candidate matching. |
+
+All three routes are diagnostic/helper endpoints, not Echo addon manifests. They
+are intentionally assigned separate letter prefixes so future provider addons
+can receive their own independent prefixes without colliding with these tools.
