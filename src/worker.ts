@@ -9,6 +9,9 @@ import { NeteaseProvider } from "./providers/netease.js";
 import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
+import { parseFlacStreamInfo } from "./bitchord/flac.js";
+import { parseByteRangeHeader, parseContentRangeHeader } from "./bitchord/range.js";
+import { scoreTrackMatch } from "./bitchord/matching.js";
 
 export interface Env extends Environment {}
 
@@ -54,6 +57,53 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
   get(/^\/$/, async () => new Response(homePage, { headers: { "Content-Type": "text/html; charset=utf-8" } }));
   get(/^\/health$/, async () => json({ ok: true }));
+
+  // BitChord-derived, provider-independent diagnostics. Each utility has its own
+  // letter route so these endpoints never register as audio providers.
+  get(/^\/o\/inspect$/, async (params) => {
+    const encoded = params.get("data") ?? "";
+    if (!encoded || encoded.length > 12000) throw badRequest("data must be base64url FLAC header bytes (max 9 KB)");
+    let bytes: Uint8Array;
+    try {
+      const base64 = encoded.replace(/-/g, "+").replace(/_/g, "/");
+      const binary = atob(base64 + "=".repeat((4 - base64.length % 4) % 4));
+      bytes = Uint8Array.from(binary, (char) => char.charCodeAt(0));
+    } catch {
+      throw badRequest("data must be valid base64url");
+    }
+    const totalBytes = Number(params.get("size") ?? 0);
+    const duration = Number(params.get("duration") ?? 0);
+    if (!Number.isFinite(totalBytes) || totalBytes < 0 || !Number.isFinite(duration) || duration < 0)
+      throw badRequest("size and duration must be non-negative numbers");
+    const info = parseFlacStreamInfo(bytes, totalBytes, duration);
+    return json({ valid: Boolean(info), info }, info ? 200 : 422, { "Cache-Control": "no-store" });
+  });
+
+  get(/^\/p\/range$/, async (params) => {
+    const size = Number(params.get("size"));
+    if (!Number.isSafeInteger(size) || size <= 0) throw badRequest("size must be a positive integer");
+    return json({
+      range: parseByteRangeHeader(params.get("range"), size),
+      contentRange: parseContentRangeHeader(params.get("contentRange")),
+    }, 200, { "Cache-Control": "no-store" });
+  });
+
+  get(/^\/q\/score$/, async (params) => {
+    const candidateTitle = params.get("candidateTitle") ?? "";
+    const targetTitle = params.get("title") ?? "";
+    const targetArtist = params.get("artist") ?? "";
+    const query = params.get("q") ?? "";
+    if (!candidateTitle.trim()) throw badRequest("candidateTitle is required");
+    if ([candidateTitle, targetTitle, targetArtist, query].some((value) => value.length > 300))
+      throw badRequest("text parameters must be 300 characters or fewer");
+    const score = scoreTrackMatch({
+      title: candidateTitle,
+      artist: params.get("candidateArtist") ?? "",
+      album: params.get("album") ?? "",
+    }, { title: targetTitle, artist: targetArtist, query });
+    return json({ score }, 200, { "Cache-Control": "no-store" });
+  });
+
 
   // Independent browser test pages; addon roots remain JSON manifests.
   const providerWebPage = (prefix: string, name: string) => homePage
