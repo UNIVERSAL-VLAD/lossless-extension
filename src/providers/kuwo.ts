@@ -1,0 +1,179 @@
+import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
+
+const SEARCH_URL = 'https://search.kuwo.cn/r.s';
+const RESOLVERS = [
+  'https://yy.kxwa.top/lx/api',
+  'https://musicapi.haitangw.net/music/kw.php',
+  'https://music.nxinxz.com/kw.php',
+];
+const TIMEOUT_MS = 6500;
+const FLAC = [0x66, 0x4c, 0x61, 0x43];
+
+type Row = Record<string, unknown>;
+
+export class KuwoProvider implements QobuzProvider {
+  async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
+    const url = new URL(SEARCH_URL);
+    for (const [key, value] of Object.entries({
+      all: query, ft: 'music', rformat: 'json', encoding: 'utf8', pn: '0', rn: '20', vipver: '1',
+    })) url.searchParams.set(key, value);
+    const response = await fetch(url, {
+      headers: { accept: 'application/json,text/plain,*/*', 'user-agent': browserUA() },
+      signal: AbortSignal.timeout(TIMEOUT_MS),
+    });
+    if (!response.ok) throw new Error('KUWO_SEARCH_HTTP_' + response.status);
+    const parsed = parseKuwo(await response.text());
+    if (!parsed || !Array.isArray(parsed.abslist)) throw new Error('KUWO_SEARCH_INVALID_RESPONSE');
+
+    const seen = new Set<string>();
+    return parsed.abslist.flatMap((row): QobuzTrack[] => {
+      if (!isRecord(row)) return [];
+      const dcId = stringValue(row.DC_TARGETID);
+      const rid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
+      const id = dcId && dcId !== '0' ? dcId : rid;
+      const title = stringValue(row.SONGNAME) ?? stringValue(row.NAME);
+      const formats = stringValue(row.FORMATS) ?? '';
+      const minfo = stringValue(row.MINFO) ?? '';
+      if (!id || !/^\w[\w-]{0,127}$/.test(id) || !title || seen.has(id)) return [];
+      if (!/\b(?:AL|HIR|EX)?FLAC\b/i.test(formats) && !/format:flac/i.test(minfo)) return [];
+      seen.add(id);
+      const duration = positiveNumber(row.DURATION);
+      const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC);
+      return [{
+        upstreamId: 'kuwo:' + id,
+        title: cleanText(title),
+        artist: cleanText(stringValue(row.ARTIST) ?? 'Kuwo'),
+        album: cleanText(stringValue(row.ALBUM) ?? ''),
+        duration,
+        artworkURL: artwork,
+        format: 'FLAC',
+        audioQuality: 'LOSSLESS',
+      }];
+    });
+  }
+
+  async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
+    if (!trackId.startsWith('kuwo:')) return null;
+    const id = trackId.slice(6);
+    if (!/^\w[\w-]{0,127}$/.test(id)) return null;
+
+    for (const resolver of RESOLVERS) {
+      try {
+        const url = resolver === RESOLVERS[0]
+          ? new URL(resolver + '/')
+          : new URL(resolver);
+        if (resolver === RESOLVERS[0]) {
+          url.searchParams.set('source', 'kw');
+          url.searchParams.set('songmid', id);
+          url.searchParams.set('quality', 'flac');
+        } else {
+          url.searchParams.set('id', id);
+          url.searchParams.set('level', 'lossless');
+          url.searchParams.set('type', 'json');
+        }
+        const response = await fetch(url, {
+          headers: { accept: 'application/json,text/plain,*/*', 'user-agent': browserUA() },
+          redirect: 'follow',
+          signal: AbortSignal.timeout(4500),
+        });
+        if (!response.ok) continue;
+        const body: unknown = await response.json().catch(() => null);
+        const doc = isRecord(body) && isRecord(body.data) ? body.data : body;
+        if (!isRecord(doc)) continue;
+        if (doc.code !== undefined && Number(doc.code) !== 200) continue;
+        const audio = safeAudioUrl(doc.url, isKuwoAudioHost);
+        if (!audio) continue;
+        const inspected = await inspectFlac(audio);
+        if (!inspected) continue;
+        return {
+          url: audio.toString(), format: 'flac', codec: 'flac', container: 'flac',
+          quality: 'LOSSLESS', manifest: 'none', encrypted: false,
+          sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth,
+          bitrate: inspected.bitrate,
+        };
+      } catch {
+        // Try the next independent public resolver.
+      }
+    }
+    return null;
+  }
+}
+
+function parseKuwo(raw: string): { abslist?: unknown[] } | null {
+  let text = raw.trim().replace(/^\s*\w+\s*\(/, '').replace(/\);?\s*$/, '');
+  try { return JSON.parse(text); } catch { /* Kuwo sometimes emits single-quoted JSON. */ }
+  text = text.replace(/([{,]\s*)([A-Za-z_$][\w$]*)\s*:/g, '$1"$2":')
+    .replace(/'((?:\\.|[^'\\])*)'/g, (_m, value: string) => JSON.stringify(value.replace(/\\'/g, "'")));
+  try { return JSON.parse(text); } catch { return null; }
+}
+
+function cleanText(value: string): string {
+  return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'")
+    .replace(/<[^>]*>/g, '').trim();
+}
+function positiveNumber(value: unknown): number | undefined {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
+}
+function stringValue(value: unknown): string | undefined {
+  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() || undefined : undefined;
+}
+function isRecord(value: unknown): value is Row { return typeof value === 'object' && value !== null; }
+function kuwoArtwork(value: unknown): string | undefined {
+  const raw = stringValue(value);
+  if (!raw || raw.startsWith('../')) return undefined;
+  const url = raw.startsWith('http') ? raw : 'https://img1.kuwo.cn/' + raw.replace(/^\/+/, '');
+  try { const parsed = new URL(url); return parsed.protocol === 'https:' && /(^|\.)kuwo\.cn$/i.test(parsed.hostname) ? parsed.toString() : undefined; }
+  catch { return undefined; }
+}
+function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
+  if (typeof value !== 'string') return undefined;
+  try { const url = new URL(value); return url.protocol === 'https:' && hostCheck(url.hostname) ? url : undefined; }
+  catch { return undefined; }
+}
+function isKuwoAudioHost(host: string): boolean {
+  const h = host.toLowerCase();
+  return h === 'kuwo.cn' || h.endsWith('.kuwo.cn') || h === 'kuwo.com' || h.endsWith('.kuwo.com');
+}
+function browserUA(): string {
+  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
+}
+
+async function inspectFlac(url: URL): Promise<{ sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+  const response = await fetch(url, {
+    headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
+    redirect: 'follow',
+    signal: AbortSignal.timeout(TIMEOUT_MS),
+  });
+  if ((!response.ok && response.status !== 206) || !isKuwoAudioHost(new URL(response.url || url).hostname)) {
+    await response.body?.cancel();
+    return null;
+  }
+  const reader = response.body?.getReader();
+  if (!reader) return null;
+  const bytes: number[] = [];
+  try {
+    while (bytes.length < 42) {
+      const part = await reader.read();
+      if (part.done) break;
+      for (const b of part.value) { bytes.push(b); if (bytes.length === 42) break; }
+    }
+  } finally { await reader.cancel().catch(() => undefined); }
+  if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b)) return null;
+  const packed = (BigInt(bytes[27]) << 56n) | (BigInt(bytes[28]) << 48n) |
+    (BigInt(bytes[29]) << 40n) | (BigInt(bytes[30]) << 32n) |
+    (BigInt(bytes[31]) << 24n) | (BigInt(bytes[32]) << 16n) |
+    (BigInt(bytes[33]) << 8n) | BigInt(bytes[34]);
+  const sampleRate = Number((packed >> 44n) & 0xfffffn);
+  const bitDepth = Number(((packed >> 36n) & 7n) + 1n);
+  const totalSamples = Number(packed & 0xfffffffffn);
+  if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth)) return null;
+  const duration = totalSamples / sampleRate;
+  const totalBytes = parseTotalBytes(response.headers.get('content-range')) ??
+    positiveNumber(response.headers.get('content-length'));
+  return { sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
+}
+function parseTotalBytes(value: string | null): number | undefined {
+  const match = value?.match(/\/(\d+)$/);
+  return match ? positiveNumber(match[1]) : undefined;
+}
