@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseFlacStreamInfo, estimateBitrateKbps } from "../src/bitchord/flac.js";
 import { parseByteRangeHeader, parseContentRangeHeader } from "../src/bitchord/range.js";
 import { scoreTrackMatch } from "../src/bitchord/matching.js";
+import worker from "../src/worker.js";
 
 function flacHeader(sampleRate = 44100, channels = 2, bitDepth = 16, durationSeconds = 120): Uint8Array {
   const bytes = new Uint8Array(42);
@@ -62,4 +63,20 @@ test("matching penalizes instrumental and karaoke variants when not requested", 
   const studio = scoreTrackMatch({ title: "Instant Crush", artist: "Daft Punk" }, target);
   const karaoke = scoreTrackMatch({ title: "Instant Crush Karaoke", artist: "Daft Punk" }, target);
   assert.ok(studio > karaoke);
+});
+
+test("independent BitChord utilities are exposed on separate letter routes", async () => {
+  const bytes = flacHeader(44100, 2, 16, 120);
+  const encoded = btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  const flacResponse = await worker.fetch(new Request(`https://worker.example/o/inspect?data=${encoded}&size=12000000`), {});
+  assert.equal(flacResponse.status, 200);
+  assert.equal((await flacResponse.json() as { info: { codec: string } }).info.codec, "flac");
+
+  const rangeResponse = await worker.fetch(new Request("https://worker.example/p/range?size=100&range=bytes%3D10-19"), {});
+  assert.equal(rangeResponse.status, 200);
+  assert.deepEqual((await rangeResponse.json() as { range: unknown }).range, { partial: true, openEnded: false, start: 10, end: 19 });
+
+  const scoreResponse = await worker.fetch(new Request("https://worker.example/q/score?candidateTitle=Instant%20Crush&candidateArtist=Daft%20Punk&title=Instant%20Crush&artist=Daft%20Punk"), {});
+  assert.equal(scoreResponse.status, 200);
+  assert.ok(((await scoreResponse.json()) as { score: number }).score > 0);
 });
