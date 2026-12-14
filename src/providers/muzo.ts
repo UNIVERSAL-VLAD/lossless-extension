@@ -164,9 +164,9 @@ function stringValue(value: unknown): string | undefined {
 }
 
 function isSafeCdnUrl(url: URL): boolean {
-  const host = url.hostname.toLowerCase().replace(/\\.+$/, '');
+  const host = url.hostname.toLowerCase().replace(/\.+$/, '');
   const labels = host.split('.');
-  const isIpLiteral = labels.length === 4 && labels.every(part => /^\\d{1,3}$/.test(part) && Number(part) <= 255);
+  const isIpLiteral = labels.length === 4 && labels.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
   return url.protocol === 'https:' && host.includes('.') && !isIpLiteral &&
     !host.endsWith('.localhost') && !host.endsWith('.local') && !host.endsWith('.internal') &&
     host !== 'localhost';
