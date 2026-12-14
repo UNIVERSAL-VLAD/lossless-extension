@@ -30,7 +30,8 @@ export class KugouProvider implements QobuzProvider {
       const hash = stringValue(row.hash), sqhash = stringValue(row.sqhash);
       const title = stringValue(row.songname) ?? stringValue(row.songname_original);
       if (!hash || !sqhash || !title || !/^[a-f0-9]{16,64}$/i.test(hash) ||
-          !/^[a-f0-9]{16,64}$/i.test(sqhash) || seen.has(hash) || positiveNumber(row.sqfilesize) === undefined) return [];
+          !/^[a-f0-9]{16,64}$/i.test(sqhash) || seen.has(hash) ||
+          (row.sqfilesize !== undefined && positiveNumber(row.sqfilesize) === undefined)) return [];
       seen.add(hash);
       const duration = positiveNumber(row.duration);
       const albumId = stringValue(row.album_id) ?? '';
@@ -176,6 +177,9 @@ function safeKugouUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
     const url = new URL(value);
+    // Kugou's own CDN URLs are commonly returned as HTTP even though the
+    // same hosts support HTTPS. Upgrade only Kugou-owned hosts.
+    if (url.protocol === 'http:' && /(^|\\.)kugou\\.com$/i.test(url.hostname)) url.protocol = 'https:';
     return isPublicHttpsUrl(url) ? url : undefined;
   } catch { return undefined; }
 }

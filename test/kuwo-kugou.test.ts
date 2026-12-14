@@ -107,6 +107,34 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
   } finally { globalThis.fetch = originalFetch; }
 });
 
+
+test('Kugou upgrades HTTP URLs from Kugou-owned CDNs to HTTPS before probing', async () => {
+  const originalFetch = globalThis.fetch;
+  const header = flacHeader(44100, 16, 200);
+  const requested: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input);
+    requested.push(url);
+    if (url.includes('yy.kxwa.top/lx/api')) return json({
+      code: 200, format: 'flac',
+      url: 'http://fsandroid.tx.kugou.com/down/amber.flac',
+    });
+    if (url.includes('https://fsandroid.tx.kugou.com/down/amber.flac')) {
+      return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/25000000', 'content-type': 'audio/flac' } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const stream = await new KugouProvider().getStream(
+      'kugou:aa11bb22cc33dd44ee55ff6677889900:11223344556677889900aabbccddeeff:200::',
+      'LOSSLESS', 'auto',
+    );
+    assert.equal(stream?.codec, 'flac');
+    assert.equal(stream?.url, 'https://fsandroid.tx.kugou.com/down/amber.flac');
+    assert.equal(requested.some(url => url.startsWith('http://fsandroid.')), false);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('Kugou does not accept a lossy or encrypted resolver response', async () => {
   const originalFetch = globalThis.fetch;
   globalThis.fetch = (async (input: RequestInfo | URL) => {
