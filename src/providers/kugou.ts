@@ -47,7 +47,7 @@ export class KugouProvider implements QobuzProvider {
 
     // Ask both documented lossless tiers. Some mirrors do not implement "flac" and
     // others incorrectly return a lossy URL for "hires"; STREAMINFO remains authoritative.
-    for (const quality of ['flac', 'hires']) {
+    for (const quality of ['hires', 'flac']) {
       try {
         const endpoint = new URL(RESOLVER);
         endpoint.searchParams.set('source', 'kg');
@@ -88,9 +88,16 @@ function kugouArtwork(value?: string): string | undefined {
 function safeKugouUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
-    const url = new URL(value), host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' && (host === 'kugou.com' || host.endsWith('.kugou.com')) ? url : undefined;
+    const url = new URL(value);
+    return isPublicHttpsUrl(url) ? url : undefined;
   } catch { return undefined; }
+}
+function isPublicHttpsUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/\\.+$/, '');
+  if (url.protocol !== 'https:' || !host.includes('.') || host === 'localhost' ||
+      host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') ||
+      /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
+  return true;
 }
 function cleanText(value: string): string {
   return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&nbsp;/gi, ' ').replace(/<[^>]*>/g, '').trim();
