@@ -95,3 +95,11 @@ Each route exposes the usual addon manifest, `search`, and `stream` resources. T
 | `/t` | Kugou | Public catalog search; only rows with a Super Quality hash are returned. Stream URLs are accepted only after the actual FLAC STREAMINFO header is verified. |
 
 Both providers are isolated from `/` and from each other. They use public third-party resolver endpoints; availability and catalog access can change. If a resolver requires an account, returns a lossy format, or does not provide a valid FLAC stream, the provider returns no playable stream rather than labelling it lossless. Browser test pages: `/s/web` and `/t/web`.
+
+
+## Experimental isolated providers
+
+- **Kuwo:** `/s` and `/s/web`. Metadata is normalized from Kuwo's `MUSICRID`/`SONGNAME` fields; only verified full-length FLAC streams are accepted.
+- **Kugou:** `/t` and `/t/web`. Playback resolves the lossless `sqhash`, verifies FLAC STREAMINFO, and reuses the validated CDN URL for Range requests.
+
+Both routes remain isolated from the main `/` source chain.
