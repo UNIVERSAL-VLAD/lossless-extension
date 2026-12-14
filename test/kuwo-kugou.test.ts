@@ -86,7 +86,7 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
     }
     if (url.includes('yy.kxwa.top/lx/api')) {
       const parsed = new URL(url);
-      assert.equal(parsed.searchParams.get('songmid'), 'aa11bb22cc33dd44ee55ff6677889900');
+      assert.equal(parsed.searchParams.get('songmid'), '11223344556677889900aabbccddeeff');
       return json({ code: 200, format: 'flac', url: 'https://cdn.example.net/audio/amber.flac' });
     }
     if (url.includes('cdn.example.net/audio/amber.flac')) {
@@ -98,7 +98,7 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
     const provider = new KugouProvider();
     const tracks = await provider.search('Amber Horizon', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
-    assert.equal(tracks[0].upstreamId, 'kugou:aa11bb22cc33dd44ee55ff6677889900:200');
+    assert.equal(tracks[0].upstreamId, 'kugou:11223344556677889900aabbccddeeff:200');
     const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
     assert.equal(stream?.codec, 'flac');
     assert.equal(stream?.sampleRate, 44100);
@@ -114,7 +114,7 @@ test('Kugou does not accept a lossy or encrypted resolver response', async () =>
     return new Response(null, { status: 404 });
   }) as typeof fetch;
   try {
-    assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900', 'LOSSLESS', 'auto'), null);
+    assert.equal(await new KugouProvider().getStream('kugou:11223344556677889900aabbccddeeff', 'LOSSLESS', 'auto'), null);
   } finally { globalThis.fetch = originalFetch; }
 });
 
@@ -134,7 +134,7 @@ test('Kuwo and Kugou reject short previews when catalog duration is known', asyn
   }) as typeof fetch;
   try {
     assert.equal(await new KuwoProvider().getStream('kuwo:12345:180', 'LOSSLESS', 'auto'), null);
-    assert.equal(await new KugouProvider().getStream('kugou:aa11bb22cc33dd44ee55ff6677889900:200', 'LOSSLESS', 'auto'), null);
+    assert.equal(await new KugouProvider().getStream('kugou:11223344556677889900aabbccddeeff:200', 'LOSSLESS', 'auto'), null);
   } finally { globalThis.fetch = originalFetch; }
 });
 
