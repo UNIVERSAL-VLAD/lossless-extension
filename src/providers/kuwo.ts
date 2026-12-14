@@ -15,7 +15,9 @@ export class KuwoProvider implements QobuzProvider {
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     const url = new URL(SEARCH_URL);
     for (const [key, value] of Object.entries({
-      all: query, ft: 'music', rformat: 'json', encoding: 'utf8', pn: '0', rn: '30', vipver: '1',
+      client: 'kt', all: query, uid: '0', ver: 'kwplayer_ar_9.2.2.1', vipver: '1',
+      show_copyright_off: '1', new_format: '1', ft: 'music', rformat: 'json',
+      encoding: 'utf8', pn: '0', rn: '30',
     })) url.searchParams.set(key, value);
     const response = await fetch(url, {
       headers: { accept: 'application/json,text/plain,*/*', 'user-agent': browserUA() },
@@ -28,9 +30,9 @@ export class KuwoProvider implements QobuzProvider {
     const seen = new Set<string>();
     return parsed.abslist.flatMap((row): QobuzTrack[] => {
       if (!isRecord(row)) return [];
-      const dcId = stringValue(row.DC_TARGETID);
       const rid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
-      const id = dcId && dcId !== '0' ? dcId : rid;
+      const dcId = stringValue(row.DC_TARGETID);
+      const id = rid || (dcId && dcId !== '0' ? dcId : undefined);
       const title = stringValue(row.SONGNAME) ?? stringValue(row.NAME);
       const formats = stringValue(row.FORMATS) ?? '';
       const minfo = stringValue(row.MINFO) ?? '';
@@ -38,7 +40,7 @@ export class KuwoProvider implements QobuzProvider {
       if (!/\b(?:AL|HIR|EX)?FLAC\b/i.test(formats) && !/format:flac/i.test(minfo)) return [];
       seen.add(id);
       const duration = positiveNumber(row.DURATION);
-      const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC);
+      const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC) ?? kuwoArtwork(row.albumpic) ?? kuwoArtwork(row.pic);
       return [{
         upstreamId: 'kuwo:' + id + (duration ? ':' + duration : ''),
         title: cleanKuwoTitle(title), artist: cleanKuwoArtist(stringValue(row.ARTIST) ?? 'Kuwo'),
@@ -115,7 +117,7 @@ function decodeHtml(value: string): string {
 }
 function cleanKuwoTitle(value: string): string { return decodeHtml(value); }
 function cleanKuwoArtist(value: string): string {
-  return decodeHtml(value).replace(/\s*&\s*/g, ', ').replace(/\s+/g, ' ').trim();
+  return decodeHtml(value).replace(/\s+/g, ' ').trim();
 }
 function positiveNumber(value: unknown): number | undefined {
   const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
@@ -128,7 +130,7 @@ function kuwoArtwork(value: unknown): string | undefined {
   const raw = stringValue(value);
   if (!raw || raw.startsWith('../')) return undefined;
   const normalized = raw.startsWith('//') ? 'https:' + raw : raw.startsWith('http') ? raw :
-    'https://img4.kuwo.cn/star/albumcover/' + raw.replace(/^\/+/, '').replace(/^120\//, '300/');
+    'https://img2.kuwo.cn/star/albumcover/' + raw.replace(/^\/+/, '').replace(/^120\//, '300/');
   try {
     const parsed = new URL(normalized);
     return parsed.protocol === 'https:' && /(^|\.)kuwo\.(?:cn|com)$/i.test(parsed.hostname) ? parsed.toString() : undefined;

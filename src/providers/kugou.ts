@@ -8,6 +8,9 @@ const FLAC = [0x66, 0x4c, 0x61, 0x43];
 type Row = Record<string, unknown>;
 
 export class KugouProvider implements QobuzProvider {
+  // The stream resolver can issue short-lived CDN URLs. Reuse the validated
+  // URL between /stream and the subsequent Range requests from the player.
+  private readonly streamCache = new Map<string, { stream: QobuzStream; expiresAt: number }>();
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     const url = SEARCH_URL + '?format=json&keyword=' + encodeURIComponent(query) + '&page=1&pagesize=30';
     const response = await fetch(url, {
@@ -31,7 +34,9 @@ export class KugouProvider implements QobuzProvider {
       const cover = isRecord(row.trans_param) ? stringValue(row.trans_param.union_cover) : undefined;
       const artworkURL = kugouArtwork(cover) ?? kugouArtwork(stringValue(row.album_sizable_cover));
       return [{
-        upstreamId: 'kugou:' + hash + (duration ? ':' + duration : ''),
+        // The normal hash can point to MP3; sqhash is the actual Super Quality
+        // FLAC file hash and must be sent to the lossless resolver.
+        upstreamId: 'kugou:' + sqhash + (duration ? ':' + duration : ''),
         title: cleanText(title), artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
         album: cleanText(stringValue(row.album_name) ?? ''), duration, artworkURL,
         format: 'FLAC', audioQuality: 'LOSSLESS',
@@ -41,13 +46,16 @@ export class KugouProvider implements QobuzProvider {
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kugou:')) return null;
+    const cached = this.streamCache.get(trackId);
+    if (cached && cached.expiresAt > Date.now()) return cached.stream;
+    if (cached) this.streamCache.delete(trackId);
     const [hash, durationPart] = trackId.slice(6).split(':');
     const expectedDuration = positiveNumber(durationPart);
     if (!/^[a-f0-9]{16,64}$/i.test(hash)) return null;
 
     // Ask both documented lossless tiers. Some mirrors do not implement "flac" and
     // others incorrectly return a lossy URL for "hires"; STREAMINFO remains authoritative.
-    for (const quality of ['hires', 'flac']) {
+    for (const quality of ['flac24bit', 'hires', 'flac']) {
       try {
         const endpoint = new URL(RESOLVER);
         endpoint.searchParams.set('source', 'kg');
@@ -66,11 +74,13 @@ export class KugouProvider implements QobuzProvider {
         if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search)) continue;
         const inspected = await inspectFlac(audio, expectedDuration);
         if (!inspected) continue;
-        return {
+        const stream: QobuzStream = {
           url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
           quality: 'LOSSLESS', manifest: 'none', encrypted: false,
           sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
         };
+        this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
+        return stream;
       } catch {
         // Try the next lossless tier if this mirror is unavailable or stale.
       }
@@ -117,7 +127,10 @@ function browserUA(): string {
 }
 async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
-    headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
+    headers: {
+      Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*',
+      'user-agent': browserUA(), referer: 'https://www.kugou.com/', origin: 'https://www.kugou.com',
+    },
     redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const finalUrl = new URL(response.url || url);

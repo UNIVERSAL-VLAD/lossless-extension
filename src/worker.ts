@@ -325,8 +325,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
-        if (provider instanceof KuwoProvider || provider instanceof KugouProvider)
+        if (provider instanceof KuwoProvider || provider instanceof KugouProvider) {
           headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+          if (provider instanceof KugouProvider) {
+            headers.set("Referer", "https://www.kugou.com/");
+            headers.set("Origin", "https://www.kugou.com");
+          }
+        }
         const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
         if ((provider instanceof KuwoProvider || provider instanceof KugouProvider) &&
             upstreamResponse.url && !isPublicHttpsAudioUrl(new URL(upstreamResponse.url))) {
