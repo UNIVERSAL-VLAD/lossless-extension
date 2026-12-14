@@ -29,15 +29,19 @@ export class KugouProvider implements QobuzProvider {
       if (!isRecord(row)) return [];
       const hash = stringValue(row.hash), sqhash = stringValue(row.sqhash);
       const title = stringValue(row.songname) ?? stringValue(row.songname_original);
-      if (!hash || !sqhash || !title || !/^[a-f0-9]{16,64}$/i.test(hash) || seen.has(hash)) return [];
+      if (!hash || !sqhash || !title || !/^[a-f0-9]{16,64}$/i.test(hash) ||
+          !/^[a-f0-9]{16,64}$/i.test(sqhash) || seen.has(hash) ||
+          (row.sqfilesize !== undefined && positiveNumber(row.sqfilesize) === undefined)) return [];
       seen.add(hash);
       const duration = positiveNumber(row.duration);
+      const albumId = stringValue(row.album_id) ?? '';
+      const albumAudioId = stringValue(row.album_audio_id) ?? '';
       const cover = isRecord(row.trans_param) ? stringValue(row.trans_param.union_cover) : undefined;
       const artworkURL = kugouArtwork(cover) ?? kugouArtwork(stringValue(row.album_sizable_cover));
       return [{
         // Kugou's sqhash is the actual Super-Quality/FLAC resource hash.
         // The plain catalog hash points to the standard rendition instead.
-        upstreamId: 'kugou:' + sqhash + (duration ? ':' + duration : ''),
+        upstreamId: ['kugou', hash, sqhash, duration ?? '', albumId, albumAudioId].join(':'),
         title: cleanText(title), artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
         album: cleanText(stringValue(row.album_name) ?? ''), duration, artworkURL,
         format: 'FLAC', audioQuality: 'LOSSLESS',
@@ -50,75 +54,100 @@ export class KugouProvider implements QobuzProvider {
     const cached = this.streamCache.get(trackId);
     if (cached && cached.expiresAt > Date.now()) return cached.stream;
     if (cached) this.streamCache.delete(trackId);
-    const [hash, durationPart] = trackId.slice(6).split(':');
+    const parts = trackId.slice(6).split(':');
+    // New IDs retain both Kugou hashes and catalog IDs. Older cached IDs used
+    // only sqhash; continue accepting them for compatibility.
+    const legacy = parts.length < 5;
+    const hash = parts[0] ?? '';
+    const sqhash = legacy ? hash : (parts[1] ?? '');
+    const durationPart = legacy ? parts[1] : parts[2];
+    const albumId = legacy ? '' : (parts[3] ?? '');
+    const albumAudioId = legacy ? '' : (parts[4] ?? '');
     const expectedDuration = positiveNumber(durationPart);
-    if (!/^[a-f0-9]{16,64}$/i.test(hash)) return null;
+    if (!/^[a-f0-9]{16,64}$/i.test(hash) || !/^[a-f0-9]{16,64}$/i.test(sqhash)) return null;
 
-    // Race independent resolvers: one dead mirror must never turn into a 404 for every track.
-    // STREAMINFO (inspectFlac) stays authoritative for the result.
-    const attempts: Promise<QobuzStream>[] = [];
-    const run = (name: string, resolve: () => Promise<unknown>) => attempts.push((async () => {
-      const found = await resolve();
-      const audio = safeKugouUrl(found);
-      if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
-        throw new Error(name + '_NO_FLAC_URL');
-      const inspected = await inspectFlac(audio, expectedDuration);
-      if (!inspected) throw new Error(name + '_INVALID_FLAC');
-      return {
-        url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
-        quality: 'LOSSLESS', manifest: 'none', encrypted: false,
-        sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
-      } as QobuzStream;
-    })());
+    const resolveForHash = async (resourceHash: string): Promise<QobuzStream> => {
+      const attempts: Promise<QobuzStream>[] = [];
+      const run = (name: string, resolve: () => Promise<unknown>) => attempts.push((async () => {
+        const found = await resolve();
+        const audio = safeKugouUrl(found);
+        if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
+          throw new Error(name + '_NO_FLAC_URL');
+        const inspected = await inspectFlac(audio, expectedDuration);
+        if (!inspected) throw new Error(name + '_INVALID_FLAC');
+        return {
+          url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
+          quality: 'LOSSLESS', manifest: 'none', encrypted: false,
+          sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
+        } as QobuzStream;
+      })());
 
-    for (const quality of ['flac24bit', 'flac']) run('kxwa', async () => {
-      const endpoint = new URL(RESOLVER);
-      endpoint.searchParams.set('source', 'kg');
-      endpoint.searchParams.set('songmid', hash);
-      endpoint.searchParams.set('quality', quality);
-      const doc = await jsonDoc(endpoint, 'lx-music');
-      if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? ''))) throw new Error('kxwa_NOT_FLAC');
-      return doc.url;
-    });
-    for (const base of HAITANG_BASES) for (const level of ['hires', 'lossless']) run('haitangw', async () => {
-      const endpoint = new URL(base);
-      endpoint.searchParams.set('type', 'json');
-      endpoint.searchParams.set('id', hash);
-      endpoint.searchParams.set('level', level);
-      return (await jsonDoc(endpoint, browserUA())).url;
-    });
-    run('coco', async () => {
-      const endpoint = new URL('https://cocodownloader.markqq.com/api/url');
-      endpoint.searchParams.set('id', hash);
-      endpoint.searchParams.set('provider', 'kugou');
-      return (await jsonDoc(endpoint, browserUA())).url;
-    });
-    run('chksz', async () => {
-      const endpoint = new URL('https://api.chksz.com/api/kugou_music');
-      endpoint.searchParams.set('id', hash);
-      endpoint.searchParams.set('size', 'master');
-      return (await jsonDoc(endpoint, browserUA())).url;
-    });
-    run('baka', async () => {
-      // Meting-style endpoint: answers with a redirect to the audio file.
-      const endpoint = new URL('https://api.baka.plus/meting/');
-      for (const [key, value] of Object.entries({ server: 'kugou', type: 'url', id: hash, br: '2000' }))
-        endpoint.searchParams.set(key, value);
-      const response = await fetch(endpoint, {
-        headers: { 'user-agent': browserUA() }, redirect: 'manual', signal: AbortSignal.timeout(5500),
+      const addCommon = (endpoint: URL, key: string) => {
+        endpoint.searchParams.set(key, resourceHash);
+        if (albumId) endpoint.searchParams.set('album_id', albumId);
+        if (albumAudioId) endpoint.searchParams.set('album_audio_id', albumAudioId);
+      };
+
+      for (const quality of ['flac24bit', 'flac']) run('kxwa', async () => {
+        const endpoint = new URL(RESOLVER);
+        endpoint.searchParams.set('source', 'kg');
+        addCommon(endpoint, 'songmid');
+        endpoint.searchParams.set('quality', quality);
+        const doc = await jsonDoc(endpoint, 'lx-music');
+        if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
+          throw new Error('kxwa_NOT_FLAC');
+        return resolverAudio(doc);
       });
-      await response.body?.cancel();
-      const location = response.headers.get('location');
-      if (!location) throw new Error('baka_NO_REDIRECT');
-      return new URL(location, endpoint).toString();
-    });
+      for (const base of HAITANG_BASES) for (const level of ['hires', 'lossless']) run('haitangw', async () => {
+        const endpoint = new URL(base);
+        endpoint.searchParams.set('type', 'json');
+        addCommon(endpoint, 'id');
+        endpoint.searchParams.set('level', level);
+        return resolverAudio(await jsonDoc(endpoint, browserUA()));
+      });
+      run('coco', async () => {
+        const endpoint = new URL('https://cocodownloader.markqq.com/api/url');
+        addCommon(endpoint, 'id');
+        endpoint.searchParams.set('hash', resourceHash);
+        endpoint.searchParams.set('provider', 'kugou');
+        return resolverAudio(await jsonDoc(endpoint, browserUA()));
+      });
+      run('chksz', async () => {
+        const endpoint = new URL('https://api.chksz.com/api/kugou_music');
+        addCommon(endpoint, 'id');
+        endpoint.searchParams.set('hash', resourceHash);
+        endpoint.searchParams.set('size', 'master');
+        return resolverAudio(await jsonDoc(endpoint, browserUA()));
+      });
+      run('baka', async () => {
+        const endpoint = new URL('https://api.baka.plus/meting/');
+        for (const [key, value] of Object.entries({ server: 'kugou', type: 'url', id: resourceHash, br: '2000' }))
+          endpoint.searchParams.set(key, value);
+        const response = await fetch(endpoint, {
+          headers: { 'user-agent': browserUA() }, redirect: 'manual', signal: AbortSignal.timeout(5500),
+        });
+        await response.body?.cancel();
+        const location = response.headers.get('location');
+        if (!location) throw new Error('baka_NO_REDIRECT');
+        return new URL(location, endpoint).toString();
+      });
 
+      return Promise.any(attempts);
+    };
+
+    let stream: QobuzStream;
     try {
-      const stream = await Promise.any(attempts);
-      this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
-      return stream;
-    } catch { /* every resolver failed */ }
-    return null;
+      // The public Kugou APIs accept the catalog hash and select the FLAC
+      // rendition by quality. sqhash is the actual lossless-file hash and is
+      // tried only as a compatibility fallback for resolvers using that form.
+      stream = await resolveForHash(hash);
+    } catch {
+      if (sqhash === hash) return null;
+      try { stream = await resolveForHash(sqhash); }
+      catch { return null; }
+    }
+    this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
+    return stream;
   }
 }
 
@@ -139,10 +168,18 @@ function kugouArtwork(value?: string): string | undefined {
   try { const url = new URL(raw); return url.protocol === 'https:' && /(^|\.)kugou\.com$/i.test(url.hostname) ? url.toString() : undefined; }
   catch { return undefined; }
 }
+function resolverAudio(doc: Row): unknown {
+  const value = doc.url ?? doc.play_url ?? doc.audio_url ?? doc.playUrl;
+  if (Array.isArray(value)) return value.find(item => typeof item === 'string');
+  return value;
+}
 function safeKugouUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
     const url = new URL(value);
+    // Kugou's own CDN URLs are commonly returned as HTTP even though the
+    // same hosts support HTTPS. Upgrade only Kugou-owned hosts.
+    if (url.protocol === 'http:' && /(^|\.)kugou\.com$/i.test(url.hostname)) url.protocol = 'https:';
     return isPublicHttpsUrl(url) ? url : undefined;
   } catch { return undefined; }
 }
