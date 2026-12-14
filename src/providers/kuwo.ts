@@ -119,7 +119,7 @@ function kuwoArtwork(value: unknown): string | undefined {
 }
 function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
   if (typeof value !== 'string') return undefined;
-  try { const url = new URL(value); return url.protocol === 'https:' && hostCheck(url.hostname) ? url : undefined; }
+  try { const url = new URL(value); return url.protocol === 'https:' && (hostCheck(url.hostname) || (url.hostname === 'yy.kxwa.top' && url.pathname.toLowerCase() === '/kwplay.php')) ? url : undefined; }
   catch { return undefined; }
 }
 function isKuwoAudioHost(host: string): boolean {
