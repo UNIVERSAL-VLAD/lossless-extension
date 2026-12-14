@@ -5,9 +5,10 @@ import { NeteaseProvider } from './netease.js';
 import { JooxProvider } from './joox.js';
 import { MuzoProvider } from './muzo.js';
 import { KuwoProvider } from './kuwo.js';
+import { KugouProvider } from './kugou.js';
 
 export type TrackPayload = {
-  source: 'muzo' | 'kuwo' | 'netease' | 'joox';
+  source: 'muzo' | 'kuwo' | 'kugou' | 'netease' | 'joox';
   id: string;
   title: string;
   artist?: string;
@@ -16,7 +17,7 @@ export type TrackPayload = {
 };
 
 /**
- * Root provider order: Muzo -> Kuwo -> NetEase -> JOOX.
+ * Root provider order: Muzo -> Kuwo -> Kugou -> NetEase -> JOOX.
  * ArcoD and Monochrome remain available on their isolated letter routes,
  * but are intentionally excluded from the unprefixed addon until their
  * upstream issues are resolved.
@@ -26,6 +27,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private readonly joox: JooxProvider;
   private readonly muzo: MuzoProvider;
   private readonly kuwo: KuwoProvider;
+  private readonly kugou: KugouProvider;
 
   constructor(config: Config) {
     super(config);
@@ -33,6 +35,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     this.joox = new JooxProvider();
     this.muzo = new MuzoProvider(config.muzoApiKey);
     this.kuwo = new KuwoProvider();
+    this.kugou = new KugouProvider();
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
@@ -46,6 +49,11 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const tracks = await this.kuwo.search(query, quality, atmos);
       if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'kuwo'));
+    } catch { /* Continue to Kugou. */ }
+
+    try {
+      const tracks = await this.kugou.search(query, quality, atmos);
+      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'kugou'));
     } catch { /* Continue to NetEase. */ }
 
     try {
@@ -71,6 +79,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       if (payload.source === 'muzo') return await this.muzo.getStream(payload.id, quality, atmos);
       if (payload.source === 'kuwo') return await this.kuwo.getStream(payload.id, quality, atmos);
+      if (payload.source === 'kugou') return await this.kugou.getStream(payload.id, quality, atmos);
       if (payload.source === 'netease') return await this.netease.getStream(payload.id, quality, atmos);
       return await this.joox.getStream(payload.id, quality, atmos);
     } catch {
@@ -84,6 +93,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
 
   isKuwoTrack(trackId: string): boolean {
     return this.decodeTrack(trackId)?.source === 'kuwo';
+  }
+
+  isKugouTrack(trackId: string): boolean {
+    return this.decodeTrack(trackId)?.source === 'kugou';
   }
 
   async fetchMuzoAudio(trackId: string, request: Request): Promise<Response> {
@@ -111,7 +124,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'muzo' && parsed.source !== 'kuwo' && parsed.source !== 'netease' && parsed.source !== 'joox') ||
+      if ((parsed.source !== 'muzo' && parsed.source !== 'kuwo' && parsed.source !== 'kugou' && parsed.source !== 'netease' && parsed.source !== 'joox') ||
           typeof parsed.id !== 'string' || !parsed.id ||
           typeof parsed.title !== 'string' || !parsed.title ||
           (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||

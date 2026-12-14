@@ -192,3 +192,13 @@ test('Kuwo turns backslash/slash runs between artists into commas', async () => 
     assert.equal(track.artist, 'RB Capone, Matusi');
   } finally { globalThis.fetch = orig; }
 });
+
+
+test('root addon manifest remains available after enabling Kugou fallback', async () => {
+  const env = { QOBUZ_ID_SECRET: 'test-secret', MUZO_API_KEY: 'test-key' };
+  const response = await worker.fetch(new Request('https://example.workers.dev/'), env);
+  assert.equal(response.status, 200);
+  const manifest = await response.json() as { name?: string; resources?: string[] };
+  assert.equal(manifest.name, 'Lossless');
+  assert.deepEqual(manifest.resources, ['search', 'stream']);
+});
