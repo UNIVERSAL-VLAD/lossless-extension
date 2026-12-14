@@ -202,6 +202,8 @@ main.searching .hero { padding-bottom: 6px; }
 
 /* text */
 .meta { flex: 1; min-width: 0; }
+.track-heading { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.track-heading .track-title { flex: 1; min-width: 0; }
 .track-title {
   font-size: 14px; font-weight: 500;
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
@@ -312,6 +314,8 @@ footer {
   .footer-grid { grid-template-columns: 1fr; gap: 16px; }
   .footer-bottom { flex-direction: column; align-items: flex-start; }
   .cover { width: 42px; height: 42px; }
+  .card { gap: 10px; padding-left: 6px; padding-right: 6px; }
+  .q-chip { font-size: 9px; padding: 3px 6px; }
 }
 </style>
 </head>
@@ -450,6 +454,20 @@ footer {
     if(cards[index]) cards[index].classList.add('playing');
   }
 
+  function providerForTrack(t){
+    if(t && typeof t.provider === 'string' && t.provider) return t.provider;
+    var id = t && typeof t.id === 'string' ? t.id : '';
+    var match = /^qobuz_([A-Za-z0-9_-]+)_[A-Za-z0-9_-]{16}$/.exec(id);
+    if(!match) return '';
+    try {
+      var encoded = match[1].replace(/-/g, '+').replace(/_/g, '/');
+      while(encoded.length % 4) encoded += '=';
+      var payload = JSON.parse(atob(encoded));
+      var labels = {muzo:'Muzo',kuwo:'Kuwo',kugou:'Kugou',netease:'NetEase',joox:'JOOX'};
+      return labels[payload && payload.source] || '';
+    } catch (_) { return ''; }
+  }
+
   function buildCard(t, i){
     var card = document.createElement('div');
     card.className = 'card';
@@ -471,18 +489,23 @@ footer {
 
     /* meta */
     var meta = document.createElement('div'); meta.className = 'meta';
+    var heading = document.createElement('div'); heading.className = 'track-heading';
     var title = document.createElement('div'); title.className = 'track-title'; title.textContent = t.title || 'Unknown';
+    heading.appendChild(title);
+    var provider = providerForTrack(t);
+    if(provider){
+      var source = document.createElement('span'); source.className = 'q-chip provider-chip';
+      source.textContent = provider; source.title = 'Source provider';
+      heading.appendChild(source);
+    }
     var artist = document.createElement('div'); artist.className = 'track-artist'; artist.textContent = t.artist || t.album || '';
-    meta.appendChild(title); meta.appendChild(artist);
+    meta.appendChild(heading); meta.appendChild(artist);
 
-    /* provider and quality chips */
-    var source = document.createElement('span'); source.className = 'q-chip provider-chip';
-    source.textContent = t.provider || 'Unknown source';
-    source.title = 'Source provider';
+    /* quality chip */
     var chip = document.createElement('span'); chip.className = 'q-chip';
     chip.textContent = t.audioQuality || t.format || 'FLAC';
 
-    card.appendChild(nw); card.appendChild(img); card.appendChild(meta); card.appendChild(source); card.appendChild(chip);
+    card.appendChild(nw); card.appendChild(img); card.appendChild(meta); card.appendChild(chip);
     return card;
   }
 
@@ -530,7 +553,7 @@ footer {
     el('nowPlaying').textContent = t.title || 'Loading\u2026';
     playbackStatus("Requesting stream…", false);
     el('nowArtist').textContent = t.artist || '';
-    el('nowProvider').textContent = t.provider || 'Unknown source';
+    el('nowProvider').textContent = providerForTrack(t);
     el('nowQuality').textContent = t.audioQuality || t.format || 'FLAC';
     var art = el('playerArt');
     if(t.artworkURL){ art.src = t.artworkURL; art.style.display = 'block'; }
