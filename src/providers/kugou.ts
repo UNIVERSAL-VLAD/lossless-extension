@@ -47,7 +47,7 @@ export class KugouProvider implements QobuzProvider {
 
     // Ask both documented lossless tiers. Some mirrors do not implement "flac" and
     // others incorrectly return a lossy URL for "hires"; STREAMINFO remains authoritative.
-    for (const quality of ['flac', 'hires']) {
+    for (const quality of ['hires', 'flac']) {
       try {
         const endpoint = new URL(RESOLVER);
         endpoint.searchParams.set('source', 'kg');
@@ -88,10 +88,20 @@ function kugouArtwork(value?: string): string | undefined {
 function safeKugouUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
-    const url = new URL(value), host = url.hostname.toLowerCase();
-    return url.protocol === 'https:' && (host === 'kugou.com' || host.endsWith('.kugou.com')) ? url : undefined;
+    const url = new URL(value);
+    return isPublicHttpsUrl(url) ? url : undefined;
   } catch { return undefined; }
 }
+function isPublicHttpsUrl(url: URL): boolean {
+  let host = url.hostname.toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  const ipv4 = host.split(".");
+  const isIpv4 = ipv4.length === 4 && ipv4.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+  return url.protocol === 'https:' && host.includes('.') && host !== 'localhost' &&
+    !host.endsWith('.localhost') && !host.endsWith('.local') && !host.endsWith('.internal') &&
+    !isIpv4 && !host.includes(':');
+}
+
 function cleanText(value: string): string {
   return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&nbsp;/gi, ' ').replace(/<[^>]*>/g, '').trim();
 }

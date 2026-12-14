@@ -41,8 +41,8 @@ export class KuwoProvider implements QobuzProvider {
       const artwork = kuwoArtwork(row.web_albumpic_short) ?? kuwoArtwork(row.hts_MVPIC);
       return [{
         upstreamId: 'kuwo:' + id + (duration ? ':' + duration : ''),
-        title: cleanText(title), artist: cleanText(stringValue(row.ARTIST) ?? 'Kuwo'),
-        album: cleanText(stringValue(row.ALBUM) ?? ''), duration, artworkURL: artwork,
+        title: cleanKuwoTitle(title), artist: cleanKuwoArtist(stringValue(row.ARTIST) ?? 'Kuwo'),
+        album: cleanKuwoTitle(stringValue(row.ALBUM) ?? ''), duration, artworkURL: artwork,
         format: 'FLAC', audioQuality: 'LOSSLESS',
       }];
     });
@@ -100,8 +100,22 @@ function parseKuwo(raw: string): { abslist?: unknown[] } | null {
     .replace(/'((?:\\.|[^'\\])*)'/g, (_m, value: string) => JSON.stringify(value.replace(/\\'/g, "'")));
   try { return JSON.parse(text); } catch { return null; }
 }
-function cleanText(value: string): string {
-  return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&nbsp;/gi, ' ').replace(/<[^>]*>/g, '').trim();
+function decodeHtml(value: string): string {
+  let text = value.replace(/\\u([0-9a-f]{4})/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
+  for (let i = 0; i < 3; i++) {
+    const decoded = text
+      .replace(/&nbsp;/gi, ' ').replace(/&quot;/gi, '"').replace(/&apos;|&#39;/gi, "'")
+      .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/&amp;/gi, '&')
+      .replace(/&#(\d+);/g, (_m, n) => { const cp = Number(n); return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' '; })
+      .replace(/&#x([0-9a-f]+);/gi, (_m, h) => { const cp = parseInt(h, 16); return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' '; });
+    if (decoded === text) break;
+    text = decoded;
+  }
+  return text.replace(/<[^>]*>/g, '').replace(/\s+/g, ' ').trim();
+}
+function cleanKuwoTitle(value: string): string { return decodeHtml(value); }
+function cleanKuwoArtist(value: string): string {
+  return decodeHtml(value).replace(/\s*&\s*/g, ', ').replace(/\s+/g, ' ').trim();
 }
 function positiveNumber(value: unknown): number | undefined {
   const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
@@ -113,9 +127,12 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function kuwoArtwork(value: unknown): string | undefined {
   const raw = stringValue(value);
   if (!raw || raw.startsWith('../')) return undefined;
-  const url = raw.startsWith('http') ? raw : 'https://img1.kuwo.cn/' + raw.replace(/^\/+/, '');
-  try { const parsed = new URL(url); return parsed.protocol === 'https:' && /(^|\.)kuwo\.cn$/i.test(parsed.hostname) ? parsed.toString() : undefined; }
-  catch { return undefined; }
+  const normalized = raw.startsWith('//') ? 'https:' + raw : raw.startsWith('http') ? raw :
+    'https://img4.kuwo.cn/star/albumcover/' + raw.replace(/^\/+/, '').replace(/^120\//, '300/');
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === 'https:' && /(^|\.)kuwo\.(?:cn|com)$/i.test(parsed.hostname) ? parsed.toString() : undefined;
+  } catch { return undefined; }
 }
 function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
   if (typeof value !== 'string') return undefined;

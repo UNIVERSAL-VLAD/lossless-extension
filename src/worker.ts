@@ -8,6 +8,8 @@ import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
 import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
+import { KuwoProvider } from "./providers/kuwo.js";
+import { KugouProvider } from "./providers/kugou.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
@@ -36,6 +38,16 @@ const manifests = {
   kuwo: { id: "com.EchoMusic.qobuz.kuwo", name: "Kuwo FLAC", version: "1.0.0" },
   kugou: { id: "com.EchoMusic.qobuz.kugou", name: "Kugou FLAC", version: "1.0.0" },
 } as const;
+
+function isPublicHttpsAudioUrl(url: URL): boolean {
+  let host = url.hostname.toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  const ipv4 = host.split(".");
+  const isIpv4 = ipv4.length === 4 && ipv4.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
+  return url.protocol === "https:" && host.includes(".") && host !== "localhost" &&
+    !host.endsWith(".localhost") && !host.endsWith(".local") && !host.endsWith(".internal") &&
+    !isIpv4 && !host.includes(":");
+}
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
   return new Response(JSON.stringify(body), {
@@ -157,7 +169,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!stream) throw notFound("track not available");
       try {
         const rendition = streamResponse(stream, quality);
-        if (provider instanceof MuzoProvider || (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))) {
+        if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
+            (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           return json({ ...rendition, url: audioUrl.toString() });
         }
@@ -194,7 +207,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       });
     }
 
-    if (provider instanceof MonochromeProvider || provider instanceof PrimaryFallbackProvider) {
+    if (provider instanceof MonochromeProvider || provider instanceof PrimaryFallbackProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider) {
       if (provider instanceof MonochromeProvider && !(provider instanceof PrimaryFallbackProvider)) {
       // Read-only diagnostic: probe two tiny byte ranges and never expose the signed upstream URL.
       get(new RegExp("^" + prefix + "/debug/monochrome/([^/]+)$"), async (_params, [rawId]) => {
@@ -304,13 +317,22 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
         const isMonochromeHost = sourceUrl.hostname === configuredHost;
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
-        if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn)))
+        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider;
+        if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
+            !(isKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
+        if (provider instanceof KuwoProvider || provider instanceof KugouProvider)
+          headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
         const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
+        if ((provider instanceof KuwoProvider || provider instanceof KugouProvider) &&
+            upstreamResponse.url && !isPublicHttpsAudioUrl(new URL(upstreamResponse.url))) {
+          await upstreamResponse.body?.cancel();
+          throw new AppError(502, "Provider redirected to an unsafe audio host", true, "AUDIO_REDIRECT_INVALID", { stage: "audio_proxy" });
+        }
         if (!upstreamResponse.ok && upstreamResponse.status !== 206)
           return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
 

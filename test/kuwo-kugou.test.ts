@@ -27,7 +27,7 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     const url = String(input); calls.push(url);
     if (url.includes('search.kuwo.cn/r.s')) {
       return new Response(JSON.stringify({ abslist: [
-        { DC_TARGETID: '12345', SONGNAME: 'Aurora', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'ALFLAC', MINFO: 'format:flac,size:30Mb' },
+        { DC_TARGETID: '12345', SONGNAME: 'Lights&amp;nbsp;(Remix)', ARTIST: 'The&amp;nbsp;Weeknd', ALBUM: 'After&amp;amp;nbsp;Hours', web_albumpic_short: '120/album/cover.jpg', DURATION: '180', FORMATS: 'ALFLAC', MINFO: 'format:flac,size:30Mb' },
         { DC_TARGETID: '12346', SONGNAME: 'Lossy only', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'MP3', MINFO: 'format:mp3,size:8Mb' },
       ] }), { status: 200 });
     }
@@ -46,6 +46,10 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     const tracks = await provider.search('Aurora Demo Artist', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
     assert.equal(tracks[0].upstreamId, 'kuwo:12345:180');
+    assert.equal(tracks[0].title, 'Lights (Remix)');
+    assert.equal(tracks[0].artist, 'The Weeknd');
+    assert.equal(tracks[0].album, 'After Hours');
+    assert.equal(tracks[0].artworkURL, 'https://img4.kuwo.cn/star/albumcover/300/album/cover.jpg');
     const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
     assert.equal(stream?.codec, 'flac');
     assert.equal(stream?.sampleRate, 96000);
@@ -83,9 +87,9 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
     if (url.includes('yy.kxwa.top/lx/api')) {
       const parsed = new URL(url);
       assert.equal(parsed.searchParams.get('songmid'), 'aa11bb22cc33dd44ee55ff6677889900');
-      return json({ code: 200, format: 'flac', url: 'https://fsandroid.tx.kugou.com/down/amber.flac' });
+      return json({ code: 200, format: 'flac', url: 'https://cdn.example.net/audio/amber.flac' });
     }
-    if (url.includes('fsandroid.tx.kugou.com/down/amber.flac')) {
+    if (url.includes('cdn.example.net/audio/amber.flac')) {
       return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/25000000', 'content-type': 'audio/flac' } });
     }
     return new Response(null, { status: 404 });
