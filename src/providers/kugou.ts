@@ -179,7 +179,7 @@ function safeKugouUrl(value: unknown): URL | undefined {
     const url = new URL(value);
     // Kugou's own CDN URLs are commonly returned as HTTP even though the
     // same hosts support HTTPS. Upgrade only Kugou-owned hosts.
-    if (url.protocol === 'http:' && /(^|\\.)kugou\\.com$/i.test(url.hostname)) url.protocol = 'https:';
+    if (url.protocol === 'http:' && /(^|\.)kugou\.com$/i.test(url.hostname)) url.protocol = 'https:';
     return isPublicHttpsUrl(url) ? url : undefined;
   } catch { return undefined; }
 }
