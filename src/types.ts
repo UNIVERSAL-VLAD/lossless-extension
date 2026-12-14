@@ -35,4 +35,5 @@ export interface QobuzProvider {
 
 export interface PublicTrack extends Omit<QobuzTrack, 'upstreamId'> {
   id: string;
+  provider?: string;
 }

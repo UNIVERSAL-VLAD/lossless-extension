@@ -10,6 +10,18 @@ test('normalizes a track to an opaque stable id', () => {
   assert.equal(upstreamIdFromPublicId(track.id), '123');
 });
 
+test('exposes the originating provider for combined root search results', () => {
+  const payload = { source: 'kuwo', id: 'kuwo:track-1', title: 'Song' };
+  const upstreamId = 'primary1_' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+  const track = normalizeTrack({ upstreamId, title: 'Song' });
+  assert.equal(track.provider, 'Kuwo');
+});
+
+test('does not invent a provider for standalone provider IDs', () => {
+  const track = normalizeTrack({ upstreamId: 'muzo:abcdefghijk', title: 'Song' });
+  assert.equal(track.provider, undefined);
+});
+
 test('signed IDs reject tampering', () => {
   const id = normalizeTrack({ upstreamId: '123', title: 'Song' }).id;
   assert.equal(upstreamIdFromPublicId(`${id.slice(0, -1)}x`), undefined);

@@ -39,6 +39,7 @@ export function normalizeTrack(
     throw new Error("provider returned an unusable track");
   return {
     id: publicId(track, secret),
+    provider: providerFromUpstreamId(track.upstreamId),
     title: track.title.trim(),
     artist: track.artist?.trim() || undefined,
     album: track.album?.trim() || undefined,
@@ -88,6 +89,24 @@ function absoluteUrl(value?: string): string | undefined {
   try {
     const url = new URL(value);
     return /^https?:$/.test(url.protocol) ? url.toString() : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+
+function providerFromUpstreamId(upstreamId: string): string | undefined {
+  if (!upstreamId.startsWith("primary1_")) return undefined;
+  try {
+    const payload = JSON.parse(Buffer.from(upstreamId.slice(9), "base64url").toString("utf8")) as { source?: unknown };
+    const labels: Record<string, string> = {
+      muzo: "Muzo",
+      kuwo: "Kuwo",
+      kugou: "Kugou",
+      netease: "NetEase",
+      joox: "JOOX",
+    };
+    return typeof payload.source === "string" ? labels[payload.source] : undefined;
   } catch {
     return undefined;
   }

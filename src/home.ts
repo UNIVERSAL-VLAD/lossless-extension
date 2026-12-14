@@ -221,6 +221,16 @@ main.searching .hero { padding-bottom: 6px; }
   padding: 3px 9px; border-radius: var(--shape-full);
   flex-shrink: 0; white-space: nowrap;
 }
+.provider-chip {
+  color: var(--on-surface-var);
+  border-color: var(--outline-var);
+}
+.player-provider-chip {
+  font-size: 9px; font-weight: 700; letter-spacing: .5px;
+  text-transform: uppercase; color: var(--on-surface-var);
+  border: 1px solid var(--outline-var);
+  padding: 2px 7px; border-radius: var(--shape-full); flex-shrink: 0;
+}
 
 /* ─── MINI PLAYER ────────────────────────────── */
 .player-bar {
@@ -372,6 +382,7 @@ footer {
         <div id="nowArtist" class="player-artist"></div>
         <div id="playbackStatus" role="status" aria-live="polite"></div>
       </div>
+      <span id="nowProvider" class="player-provider-chip"></span>
       <span id="nowQuality" class="player-chip"></span>
     </div>
     <div class="player-right">
@@ -464,11 +475,14 @@ footer {
     var artist = document.createElement('div'); artist.className = 'track-artist'; artist.textContent = t.artist || t.album || '';
     meta.appendChild(title); meta.appendChild(artist);
 
-    /* chip */
+    /* provider and quality chips */
+    var source = document.createElement('span'); source.className = 'q-chip provider-chip';
+    source.textContent = t.provider || 'Unknown source';
+    source.title = 'Source provider';
     var chip = document.createElement('span'); chip.className = 'q-chip';
     chip.textContent = t.audioQuality || t.format || 'FLAC';
 
-    card.appendChild(nw); card.appendChild(img); card.appendChild(meta); card.appendChild(chip);
+    card.appendChild(nw); card.appendChild(img); card.appendChild(meta); card.appendChild(source); card.appendChild(chip);
     return card;
   }
 
@@ -516,6 +530,7 @@ footer {
     el('nowPlaying').textContent = t.title || 'Loading\u2026';
     playbackStatus("Requesting stream…", false);
     el('nowArtist').textContent = t.artist || '';
+    el('nowProvider').textContent = t.provider || 'Unknown source';
     el('nowQuality').textContent = t.audioQuality || t.format || 'FLAC';
     var art = el('playerArt');
     if(t.artworkURL){ art.src = t.artworkURL; art.style.display = 'block'; }
