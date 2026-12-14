@@ -88,7 +88,7 @@ export class MuzoProvider implements QobuzProvider {
    * redirects automatically, but cross-origin redirects can drop credentials.
    * Follow them explicitly and re-authenticate each trusted HTTPS CDN hop.
    */
-  private async fetchPlay(id: string, method: 'GET' | 'HEAD', range?: string, signal?: AbortSignal): Promise<Response> {
+  private async fetchPlay(id: string, method: string, range?: string, signal?: AbortSignal): Promise<Response> {
     const key = this.key();
     let url = this.playUrl(id);
     for (let hop = 0; hop <= 4; hop++) {
