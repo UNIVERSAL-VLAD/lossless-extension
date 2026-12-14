@@ -2,15 +2,14 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 
 const SEARCH_URL = 'https://mobiles.kugou.com/api/v3/search/song';
 const RESOLVER = 'https://yy.kxwa.top/lx/api/';
-const TIMEOUT_MS = 6500;
+const TIMEOUT_MS = 8500;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
 
 export class KugouProvider implements QobuzProvider {
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
-    // Kugou's mobile endpoint requires percent-encoded spaces, not URLSearchParams' '+' form.
-    const url = SEARCH_URL + '?format=json&keyword=' + encodeURIComponent(query) + '&page=1&pagesize=20';
+    const url = SEARCH_URL + '?format=json&keyword=' + encodeURIComponent(query) + '&page=1&pagesize=30';
     const response = await fetch(url, {
       headers: { accept: 'application/json,*/*', 'user-agent': browserUA() },
       signal: AbortSignal.timeout(TIMEOUT_MS),
@@ -24,10 +23,8 @@ export class KugouProvider implements QobuzProvider {
     const seen = new Set<string>();
     return data.info.flatMap((row): QobuzTrack[] => {
       if (!isRecord(row)) return [];
-      const hash = stringValue(row.hash);
-      const sqhash = stringValue(row.sqhash);
+      const hash = stringValue(row.hash), sqhash = stringValue(row.sqhash);
       const title = stringValue(row.songname) ?? stringValue(row.songname_original);
-      // sqhash is the catalog's lossless indicator; MP3-only rows are excluded.
       if (!hash || !sqhash || !title || !/^[a-f0-9]{16,64}$/i.test(hash) || seen.has(hash)) return [];
       seen.add(hash);
       const duration = positiveNumber(row.duration);
@@ -35,13 +32,9 @@ export class KugouProvider implements QobuzProvider {
       const artworkURL = kugouArtwork(cover) ?? kugouArtwork(stringValue(row.album_sizable_cover));
       return [{
         upstreamId: 'kugou:' + hash + (duration ? ':' + duration : ''),
-        title: cleanText(title),
-        artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
-        album: cleanText(stringValue(row.album_name) ?? ''),
-        duration,
-        artworkURL,
-        format: 'FLAC',
-        audioQuality: 'LOSSLESS',
+        title: cleanText(title), artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
+        album: cleanText(stringValue(row.album_name) ?? ''), duration, artworkURL,
+        format: 'FLAC', audioQuality: 'LOSSLESS',
       }];
     });
   }
@@ -51,27 +44,38 @@ export class KugouProvider implements QobuzProvider {
     const [hash, durationPart] = trackId.slice(6).split(':');
     const expectedDuration = positiveNumber(durationPart);
     if (!/^[a-f0-9]{16,64}$/i.test(hash)) return null;
-    const url = new URL(RESOLVER);
-    url.searchParams.set('source', 'kg');
-    url.searchParams.set('songmid', hash);
-    url.searchParams.set('quality', 'flac');
-    const response = await fetch(url, {
-      headers: { accept: 'application/json,*/*', 'user-agent': 'lx-music' },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
-    });
-    if (!response.ok) return null;
-    const body: unknown = await response.json().catch(() => null);
-    if (!isRecord(body) || Number(body.code) !== 200 || /^(mp3|aac|m4a|ogg|opus|kgm)$/i.test(String(body.format ?? '')))
-      return null;
-    const audio = safeKugouUrl(body.url);
-    if (!audio) return null;
-    const inspected = await inspectFlac(audio, expectedDuration);
-    if (!inspected) return null;
-    return {
-      url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
-      quality: 'LOSSLESS', manifest: 'none', encrypted: false,
-      sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
-    };
+
+    // Ask both documented lossless tiers. Some mirrors do not implement "flac" and
+    // others incorrectly return a lossy URL for "hires"; STREAMINFO remains authoritative.
+    for (const quality of ['flac', 'hires']) {
+      try {
+        const endpoint = new URL(RESOLVER);
+        endpoint.searchParams.set('source', 'kg');
+        endpoint.searchParams.set('songmid', hash);
+        endpoint.searchParams.set('quality', quality);
+        const response = await fetch(endpoint, {
+          headers: { accept: 'application/json,*/*', 'user-agent': 'lx-music' },
+          redirect: 'follow', signal: AbortSignal.timeout(5500),
+        });
+        if (!response.ok) continue;
+        const body: unknown = await response.json().catch(() => null);
+        const doc = isRecord(body) && isRecord(body.data) ? body.data : body;
+        if (!isRecord(doc) || (doc.code !== undefined && Number(doc.code) !== 200)) continue;
+        if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? ''))) continue;
+        const audio = safeKugouUrl(doc.url);
+        if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search)) continue;
+        const inspected = await inspectFlac(audio, expectedDuration);
+        if (!inspected) continue;
+        return {
+          url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
+          quality: 'LOSSLESS', manifest: 'none', encrypted: false,
+          sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
+        };
+      } catch {
+        // Try the next lossless tier if this mirror is unavailable or stale.
+      }
+    }
+    return null;
   }
 }
 
@@ -84,13 +88,12 @@ function kugouArtwork(value?: string): string | undefined {
 function safeKugouUrl(value: unknown): URL | undefined {
   if (typeof value !== 'string') return undefined;
   try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
+    const url = new URL(value), host = url.hostname.toLowerCase();
     return url.protocol === 'https:' && (host === 'kugou.com' || host.endsWith('.kugou.com')) ? url : undefined;
   } catch { return undefined; }
 }
 function cleanText(value: string): string {
-  return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/<[^>]*>/g, '').trim();
+  return value.replace(/&amp;/gi, '&').replace(/&quot;/gi, '"').replace(/&#39;/gi, "'").replace(/&nbsp;/gi, ' ').replace(/<[^>]*>/g, '').trim();
 }
 function positiveNumber(value: unknown): number | undefined {
   const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
@@ -105,22 +108,19 @@ function browserUA(): string {
 async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
-    redirect: 'follow',
-    signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS),
   });
   const finalUrl = new URL(response.url || url);
   if ((!response.ok && response.status !== 206) || !safeKugouUrl(finalUrl.toString())) {
-    await response.body?.cancel();
-    return null;
+    await response.body?.cancel(); return null;
   }
   const reader = response.body?.getReader();
   if (!reader) return null;
   const bytes: number[] = [];
   try {
     while (bytes.length < 42) {
-      const part = await reader.read();
-      if (part.done) break;
-      for (const b of part.value) { bytes.push(b); if (bytes.length === 42) break; }
+      const part = await reader.read(); if (part.done) break;
+      for (const byte of part.value) { bytes.push(byte); if (bytes.length === 42) break; }
     }
   } finally { await reader.cancel().catch(() => undefined); }
   if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b)) return null;

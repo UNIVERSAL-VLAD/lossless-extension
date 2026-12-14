@@ -31,7 +31,11 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
         { DC_TARGETID: '12346', SONGNAME: 'Lossy only', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'MP3', MINFO: 'format:mp3,size:8Mb' },
       ] }), { status: 200 });
     }
-    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'flac', url: 'https://kwcdn.kuwo.cn/audio/test.flac' });
+    if (url.includes('yy.kxwa.top/lx/api')) {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get('songmid'), '12345');
+      return json({ code: 200, format: 'flac', url: 'https://kwcdn.kuwo.cn/audio/test.flac' });
+    }
     if (url.includes('kwcdn.kuwo.cn/audio/test.flac')) {
       return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/30000000', 'content-type': 'audio/flac' } });
     }
@@ -76,7 +80,11 @@ test('Kugou filters MP3-only rows and verifies real FLAC before returning a stre
         { hash: 'bb11bb22cc33dd44ee55ff6677889900', sqhash: '', songname: 'MP3 only', singername: 'Demo Duo', duration: 200 },
       ] } });
     }
-    if (url.includes('yy.kxwa.top/lx/api')) return json({ code: 200, format: 'flac', url: 'https://fsandroid.tx.kugou.com/down/amber.flac' });
+    if (url.includes('yy.kxwa.top/lx/api')) {
+      const parsed = new URL(url);
+      assert.equal(parsed.searchParams.get('songmid'), 'aa11bb22cc33dd44ee55ff6677889900');
+      return json({ code: 200, format: 'flac', url: 'https://fsandroid.tx.kugou.com/down/amber.flac' });
+    }
     if (url.includes('fsandroid.tx.kugou.com/down/amber.flac')) {
       return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/25000000', 'content-type': 'audio/flac' } });
     }
