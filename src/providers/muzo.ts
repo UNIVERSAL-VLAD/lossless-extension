@@ -45,10 +45,7 @@ export class MuzoProvider implements QobuzProvider {
     const id = this.id(trackId);
     if (!id) return null;
     // The byte-range probe below is the final FLAC availability check; it avoids a second paid lookup.
-    const response = await fetch(this.playUrl(id), {
-      headers: { 'X-API-Key': this.key(), Range: 'bytes=0-3' },
-      signal: AbortSignal.timeout(12000),
-    });
+    const response = await this.fetchPlay(id, 'GET', 'bytes=0-3', AbortSignal.timeout(12000));
     if (!response.ok && response.status !== 206) { await response.body?.cancel(); return null; }
     const reader = response.body?.getReader();
     if (!reader) return null;
@@ -68,24 +65,51 @@ export class MuzoProvider implements QobuzProvider {
   async fetchAudio(trackId: string, request: Request): Promise<Response> {
     const id = this.id(trackId);
     if (!id) return new Response('Not found', { status: 404 });
-    const headers = new Headers({ 'X-API-Key': this.key() });
-    const range = request.headers.get('Range');
-    if (range) headers.set('Range', range);
-    const upstream = await fetch(this.playUrl(id), {
-      method: request.method, headers, redirect: 'follow',
-    });
+    const range = request.headers.get('Range') ?? undefined;
+    const upstream = await this.fetchPlay(id, request.method, range);
     if (!upstream.ok && upstream.status !== 206) {
       await upstream.body?.cancel();
       return Response.json({ error: 'Muzo FLAC stream unavailable', upstreamStatus: upstream.status }, { status: 502 });
     }
     const responseHeaders = new Headers({
-      'Content-Type': 'audio/flac', 'Accept-Ranges': upstream.headers.get('Accept-Ranges') ?? 'bytes',
+      'Content-Type': upstream.headers.get('Content-Type')?.startsWith('audio/') ? upstream.headers.get('Content-Type')! : 'audio/flac',
+      'Accept-Ranges': upstream.headers.get('Accept-Ranges') ?? (upstream.status === 206 ? 'bytes' : 'none'),
       'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
       'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
     });
     for (const name of ['Content-Length', 'Content-Range', 'ETag', 'Last-Modified'])
-      if (upstream.headers.has(name)) responseHeaders.set(name, upstream.headers.get(name)!);
+      if (upstream.headers.has(name) && !(name === 'Content-Length' && upstream.headers.has('Content-Encoding')))
+        responseHeaders.set(name, upstream.headers.get(name)!);
     return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
+  }
+
+  /**
+   * Muzo's browser helper may redirect to a separate CDN host. Fetch follows
+   * redirects automatically, but cross-origin redirects can drop credentials.
+   * Follow them explicitly and re-authenticate each trusted HTTPS CDN hop.
+   */
+  private async fetchPlay(id: string, method: 'GET' | 'HEAD', range?: string, signal?: AbortSignal): Promise<Response> {
+    const key = this.key();
+    let url = this.playUrl(id);
+    for (let hop = 0; hop <= 4; hop++) {
+      const headers = new Headers({ 'Accept-Encoding': 'identity' });
+      if (url.origin === new URL(ROOT).origin) {
+        headers.set('X-API-Key', key);
+      } else {
+        headers.set('Authorization', 'Bearer ' + key);
+      }
+      if (range) headers.set('Range', range);
+      const response = await fetch(url, { method, headers, redirect: 'manual', signal });
+      if (![301, 302, 303, 307, 308].includes(response.status)) return response;
+
+      const location = response.headers.get('Location');
+      await response.body?.cancel();
+      if (!location || hop === 4) throw new Error('MUZO_STREAM_REDIRECT_INVALID');
+      const next = new URL(location, url);
+      if (!isSafeCdnUrl(next)) throw new Error('MUZO_STREAM_REDIRECT_UNSAFE');
+      url = next;
+    }
+    throw new Error('MUZO_STREAM_TOO_MANY_REDIRECTS');
   }
 
   private playUrl(id: string): URL {
@@ -137,4 +161,13 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function stringValue(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() :
     typeof value === 'number' && Number.isFinite(value) ? String(value) : undefined;
+}
+
+function isSafeCdnUrl(url: URL): boolean {
+  const host = url.hostname.toLowerCase().replace(/\\.+$/, '');
+  const labels = host.split('.');
+  const isIpLiteral = labels.length === 4 && labels.every(part => /^\\d{1,3}$/.test(part) && Number(part) <= 255);
+  return url.protocol === 'https:' && host.includes('.') && !isIpLiteral &&
+    !host.endsWith('.localhost') && !host.endsWith('.local') && !host.endsWith('.internal') &&
+    host !== 'localhost';
 }
