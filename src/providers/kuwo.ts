@@ -120,7 +120,13 @@ function cleanKuwoTitle(value: string): string { return decodeHtml(value); }
 function cleanKuwoArtist(value: string): string {
   // Kuwo uses ampersands as a multi-artist separator. Decode entities first,
   // then normalize the separator so Echo does not display raw "&" chains.
-  return decodeHtml(value).replace(/\s*\/{2,}\s*&\s*/g, ', ').replace(/\s*&\s*/g, ', ').replace(/\s+/g, ' ').trim();
+  return decodeHtml(value)
+    .replace(/\s*\/{2,}\s*&?\s*/g, ', ')
+    .replace(/\s*&\s*/g, ', ')
+    .replace(/\s*,\s*/g, ', ')
+    .replace(/(?:,\s*){2,}/g, ', ')
+    .replace(/^,\s*|,\s*$/g, '')
+    .replace(/\s+/g, ' ').trim();
 }
 function positiveNumber(value: unknown): number | undefined {
   const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
