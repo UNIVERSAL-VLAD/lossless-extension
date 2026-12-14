@@ -29,7 +29,7 @@ export class MuzoProvider implements QobuzProvider {
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
       seen.add(id);
       const artists = Array.isArray(row.artists) ? row.artists : row.artist;
-      const artist = artistNames(artists) ?? subtitle?.replace(/^Song\\s*[•·]\\s*/i, '').split(/[•·]/)[0]?.trim();
+      const artist = artistNames(artists) ?? subtitle?.replace(/^Song\s*[•·]\s*/i, '').split(/[•·]/)[0]?.trim();
       const duration = Number(row.durationSeconds);
       const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
       const artworkURL = thumbs.filter(isRecord).map(x => stringValue(x.url)).find((x): x is string => !!x && safeHttps(x));
@@ -127,7 +127,7 @@ function artistNames(value: unknown): string | undefined {
 }
 function parseDuration(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
-  const m = /^(\\d+):(\\d{2})$/.exec(value.trim());
+  const m = /^(\d+):(\d{2})$/.exec(value.trim());
   return m ? Number(m[1]) * 60 + Number(m[2]) : undefined;
 }
 function safeHttps(value: string): boolean {
