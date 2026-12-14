@@ -125,13 +125,46 @@ test('root search uses Muzo first and does not query disabled providers when it 
   }
 });
 
-test('root search falls back to NetEase when Muzo has no results', async () => {
+
+test('root search falls back to Kuwo after Muzo has no results', async () => {
+  const originalFetch = globalThis.fetch;
+  const hosts: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = new URL(String(input));
+    hosts.push(url.hostname);
+    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
+    assert.equal(url.hostname, 'search.kuwo.cn');
+    assert.equal(url.pathname, '/r.s');
+    assert.equal(url.searchParams.get('all'), 'Numb Linkin Park');
+    return Response.json({ abslist: [{
+      DC_TARGETID: 'kw-12345', MUSICRID: 'MUSIC_99999',
+      SONGNAME: 'Numb', ARTIST: 'Linkin Park', ALBUM: 'Meteora',
+      DURATION: '185', FORMATS: 'ALFLAC',
+    }] });
+  }) as typeof fetch;
+
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
+    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0]?.title, 'Numb');
+    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
+    assert.equal(payload.source, 'kuwo');
+    assert.equal(payload.id, 'kuwo:kw-12345:185');
+    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn']);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
+test('root search falls back to NetEase when Muzo and Kuwo have no results', async () => {
   const originalFetch = globalThis.fetch;
   const hosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     hosts.push(url.hostname);
     if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
+    if (url.hostname === 'search.kuwo.cn') return Response.json({ abslist: [] });
     assert.equal(url.hostname, 'music.163.com');
     assert.equal(url.pathname, '/api/search/get');
     assert.equal(init?.method, 'POST');
@@ -149,7 +182,7 @@ test('root search falls back to NetEase when Muzo has no results', async () => {
     assert.equal(tracks.length, 1);
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
     assert.equal(payload.source, 'netease');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'music.163.com']);
+    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn', 'music.163.com']);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -162,6 +195,7 @@ test('root search uses JOOX third and never queries ArcoD or Monochrome', async 
     const url = new URL(String(input));
     hosts.push(url.hostname);
     if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
+    if (url.hostname === 'search.kuwo.cn') return Response.json({ abslist: [] });
     if (url.hostname === 'music.163.com') return Response.json({ result: { songs: [] } });
     assert.equal(url.hostname, 'music-api.gdstudio.xyz');
     assert.equal(url.searchParams.get('types'), 'search');
@@ -176,7 +210,7 @@ test('root search uses JOOX third and never queries ArcoD or Monochrome', async 
     assert.equal(tracks[0]?.title, 'Fallback track');
     const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
     assert.equal(payload.source, 'joox');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'music.163.com', 'music-api.gdstudio.xyz']);
+    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn', 'music.163.com', 'music-api.gdstudio.xyz']);
   } finally {
     globalThis.fetch = originalFetch;
   }
