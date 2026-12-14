@@ -40,10 +40,13 @@ const manifests = {
 } as const;
 
 function isPublicHttpsAudioUrl(url: URL): boolean {
-  const host = url.hostname.toLowerCase().replace(/\\.+$/, "");
+  let host = url.hostname.toLowerCase();
+  while (host.endsWith(".")) host = host.slice(0, -1);
+  const ipv4 = host.split(".");
+  const isIpv4 = ipv4.length === 4 && ipv4.every(part => /^\d{1,3}$/.test(part) && Number(part) <= 255);
   return url.protocol === "https:" && host.includes(".") && host !== "localhost" &&
     !host.endsWith(".localhost") && !host.endsWith(".local") && !host.endsWith(".internal") &&
-    !/^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) && !host.includes(":");
+    !isIpv4 && !host.includes(":");
 }
 
 function json(body: unknown, status = 200, headers: HeadersInit = {}): Response {
