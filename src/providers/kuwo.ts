@@ -121,6 +121,8 @@ function cleanKuwoArtist(value: string): string {
   // Kuwo uses ampersands as a multi-artist separator. Decode entities first,
   // then normalize the separator so Echo does not display raw "&" chains.
   return decodeHtml(value)
+    // Kuwo can emit runs such as backslash-slash combinations between artists; keep a lone slash (AC/DC).
+    .replace(/\s*[\\/]*\\[\\/]*\s*&?\s*/g, ', ')
     .replace(/\s*\/{2,}\s*&?\s*/g, ', ')
     .replace(/\s*&\s*/g, ', ')
     .replace(/\s*,\s*/g, ', ')

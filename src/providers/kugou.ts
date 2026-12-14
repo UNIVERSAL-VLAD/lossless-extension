@@ -2,6 +2,7 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 
 const SEARCH_URL = 'https://mobiles.kugou.com/api/v3/search/song';
 const RESOLVER = 'https://yy.kxwa.top/lx/api/';
+const HAITANG_BASES = ['https://musicapi.haitangw.net/kgqq/kg.php', 'https://music.haitangw.cc/kgqq/kg.php'];
 const TIMEOUT_MS = 8500;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
@@ -53,42 +54,85 @@ export class KugouProvider implements QobuzProvider {
     const expectedDuration = positiveNumber(durationPart);
     if (!/^[a-f0-9]{16,64}$/i.test(hash)) return null;
 
-    // Kugou/LX resolvers use these quality identifiers; "hires" is not a
-    // documented Kugou tier. STREAMINFO remains authoritative for the result.
-    for (const quality of ['flac24bit', 'flac']) {
-      try {
-        const endpoint = new URL(RESOLVER);
-        endpoint.searchParams.set('source', 'kg');
-        endpoint.searchParams.set('songmid', hash);
-        endpoint.searchParams.set('quality', quality);
-        const response = await fetch(endpoint, {
-          headers: { accept: 'application/json,*/*', 'user-agent': 'lx-music' },
-          redirect: 'follow', signal: AbortSignal.timeout(5500),
-        });
-        if (!response.ok) continue;
-        const body: unknown = await response.json().catch(() => null);
-        const doc = isRecord(body) && isRecord(body.data) ? body.data : body;
-        if (!isRecord(doc) || (doc.code !== undefined && Number(doc.code) !== 200)) continue;
-        if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? ''))) continue;
-        const audio = safeKugouUrl(doc.url);
-        if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search)) continue;
-        const inspected = await inspectFlac(audio, expectedDuration);
-        if (!inspected) continue;
-        const stream: QobuzStream = {
-          url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
-          quality: 'LOSSLESS', manifest: 'none', encrypted: false,
-          sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
-        };
-        this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
-        return stream;
-      } catch {
-        // Try the next lossless tier if this mirror is unavailable or stale.
-      }
-    }
+    // Race independent resolvers: one dead mirror must never turn into a 404 for every track.
+    // STREAMINFO (inspectFlac) stays authoritative for the result.
+    const attempts: Promise<QobuzStream>[] = [];
+    const run = (name: string, resolve: () => Promise<unknown>) => attempts.push((async () => {
+      const found = await resolve();
+      const audio = safeKugouUrl(found);
+      if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
+        throw new Error(name + '_NO_FLAC_URL');
+      const inspected = await inspectFlac(audio, expectedDuration);
+      if (!inspected) throw new Error(name + '_INVALID_FLAC');
+      return {
+        url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
+        quality: 'LOSSLESS', manifest: 'none', encrypted: false,
+        sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
+      } as QobuzStream;
+    })());
+
+    for (const quality of ['flac24bit', 'flac']) run('kxwa', async () => {
+      const endpoint = new URL(RESOLVER);
+      endpoint.searchParams.set('source', 'kg');
+      endpoint.searchParams.set('songmid', hash);
+      endpoint.searchParams.set('quality', quality);
+      const doc = await jsonDoc(endpoint, 'lx-music');
+      if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? ''))) throw new Error('kxwa_NOT_FLAC');
+      return doc.url;
+    });
+    for (const base of HAITANG_BASES) for (const level of ['hires', 'lossless']) run('haitangw', async () => {
+      const endpoint = new URL(base);
+      endpoint.searchParams.set('type', 'json');
+      endpoint.searchParams.set('id', hash);
+      endpoint.searchParams.set('level', level);
+      return (await jsonDoc(endpoint, browserUA())).url;
+    });
+    run('coco', async () => {
+      const endpoint = new URL('https://cocodownloader.markqq.com/api/url');
+      endpoint.searchParams.set('id', hash);
+      endpoint.searchParams.set('provider', 'kugou');
+      return (await jsonDoc(endpoint, browserUA())).url;
+    });
+    run('chksz', async () => {
+      const endpoint = new URL('https://api.chksz.com/api/kugou_music');
+      endpoint.searchParams.set('id', hash);
+      endpoint.searchParams.set('size', 'master');
+      return (await jsonDoc(endpoint, browserUA())).url;
+    });
+    run('baka', async () => {
+      // Meting-style endpoint: answers with a redirect to the audio file.
+      const endpoint = new URL('https://api.baka.plus/meting/');
+      for (const [key, value] of Object.entries({ server: 'kugou', type: 'url', id: hash, br: '2000' }))
+        endpoint.searchParams.set(key, value);
+      const response = await fetch(endpoint, {
+        headers: { 'user-agent': browserUA() }, redirect: 'manual', signal: AbortSignal.timeout(5500),
+      });
+      await response.body?.cancel();
+      const location = response.headers.get('location');
+      if (!location) throw new Error('baka_NO_REDIRECT');
+      return new URL(location, endpoint).toString();
+    });
+
+    try {
+      const stream = await Promise.any(attempts);
+      this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
+      return stream;
+    } catch { /* every resolver failed */ }
     return null;
   }
 }
 
+async function jsonDoc(endpoint: URL, userAgent: string): Promise<Row> {
+  const response = await fetch(endpoint, {
+    headers: { accept: 'application/json,*/*', 'user-agent': userAgent },
+    redirect: 'follow', signal: AbortSignal.timeout(5500),
+  });
+  if (!response.ok) throw new Error('RESOLVER_HTTP_' + response.status);
+  const body: unknown = await response.json().catch(() => null);
+  const doc = isRecord(body) && isRecord(body.data) ? body.data : body;
+  if (!isRecord(doc) || (doc.code !== undefined && Number(doc.code) !== 200)) throw new Error('RESOLVER_NO_STREAM');
+  return doc;
+}
 function kugouArtwork(value?: string): string | undefined {
   if (!value) return undefined;
   const raw = value.replace(/\{size\}/gi, '400').replace(/^http:\/\//i, 'https://');

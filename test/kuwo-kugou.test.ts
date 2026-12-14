@@ -152,3 +152,15 @@ test('Kuwo and Kugou are registered as separate Echo addon routes', async () => 
   assert.equal(kuwoPage.status, 200);
   assert.equal(kugouPage.status, 200);
 });
+
+test('Kuwo turns backslash/slash runs between artists into commas', async () => {
+  const body = JSON.stringify({ abslist: [{
+    DC_TARGETID: '123', SONGNAME: 'H', ARTIST: 'RB Capone\\\\\\&Matusi', ALBUM: 'x', FORMATS: 'FLAC', DURATION: '200',
+  }] });
+  const orig = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(body)) as typeof fetch;
+  try {
+    const [track] = await new KuwoProvider().search('h', 'LOSSLESS', 'auto');
+    assert.equal(track.artist, 'RB Capone, Matusi');
+  } finally { globalThis.fetch = orig; }
+});
