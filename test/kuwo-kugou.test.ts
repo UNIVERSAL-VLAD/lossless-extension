@@ -49,7 +49,7 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     assert.equal(tracks[0].title, 'Lights (Remix)');
     assert.equal(tracks[0].artist, 'The Weeknd');
     assert.equal(tracks[0].album, 'After Hours');
-    assert.equal(tracks[0].artworkURL, 'https://img4.kuwo.cn/star/albumcover/300/album/cover.jpg');
+    assert.equal(tracks[0].artworkURL, 'https://img2.kuwo.cn/star/albumcover/300/album/cover.jpg');
     const stream = await provider.getStream(tracks[0].upstreamId, 'LOSSLESS', 'auto');
     assert.equal(stream?.codec, 'flac');
     assert.equal(stream?.sampleRate, 96000);
