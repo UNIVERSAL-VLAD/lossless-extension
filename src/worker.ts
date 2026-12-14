@@ -170,7 +170,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       try {
         const rendition = streamResponse(stream, quality);
         if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
-            (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))) {
+            (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(upstreamId) || provider.isKuwoTrack(upstreamId) || provider.isKugouTrack(upstreamId)))) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
           return json({ ...rendition, url: audioUrl.toString() });
         }
@@ -318,7 +318,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isMonochromeHost = sourceUrl.hostname === configuredHost;
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
         const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
-        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo;
+        const isPrimaryKugou = provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId);
+        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
             !(isKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
@@ -326,9 +327,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
-        if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo) {
+        if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) {
           headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
-          if (provider instanceof KugouProvider) {
+          if (provider instanceof KugouProvider || isPrimaryKugou) {
             headers.set("Referer", "https://www.kugou.com/");
             headers.set("Origin", "https://www.kugou.com");
           }
