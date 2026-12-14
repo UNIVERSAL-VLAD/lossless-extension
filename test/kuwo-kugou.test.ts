@@ -27,7 +27,7 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     const url = String(input); calls.push(url);
     if (url.includes('search.kuwo.cn/r.s')) {
       return new Response(JSON.stringify({ abslist: [
-        { DC_TARGETID: '12345', MUSICRID: 'MUSIC_99999', SONGNAME: 'Lights&amp;nbsp;(Remix)', ARTIST: 'The&amp;nbsp;Weeknd &amp; Guest Artist', ALBUM: 'After&amp;amp;nbsp;Hours', web_albumpic_short: '120/album/cover.jpg', DURATION: '180', FORMATS: 'ALFLAC', MINFO: 'format:flac,size:30Mb' },
+        { DC_TARGETID: '12345', MUSICRID: 'MUSIC_99999', SONGNAME: 'Lights&amp;nbsp;(Remix)', ARTIST: 'The&amp;nbsp;Weeknd////&amp;Guest Artist', ALBUM: 'After&amp;amp;nbsp;Hours', web_albumpic_short: '120/album/cover.jpg', DURATION: '180', FORMATS: 'ALFLAC', MINFO: 'format:flac,size:30Mb' },
         { DC_TARGETID: '12346', SONGNAME: 'Lossy only', ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'MP3', MINFO: 'format:mp3,size:8Mb' },
       ] }), { status: 200 });
     }
