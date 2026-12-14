@@ -454,15 +454,21 @@ footer {
     if(cards[index]) cards[index].classList.add('playing');
   }
 
+  function decodeBase64Url(value){
+    var encoded = value.replace(/-/g, '+').replace(/_/g, '/');
+    while(encoded.length % 4) encoded += '=';
+    return atob(encoded);
+  }
+
   function providerForTrack(t){
     if(t && typeof t.provider === 'string' && t.provider) return t.provider;
     var id = t && typeof t.id === 'string' ? t.id : '';
     var match = /^qobuz_([A-Za-z0-9_-]+)_[A-Za-z0-9_-]{16}$/.exec(id);
     if(!match) return '';
     try {
-      var encoded = match[1].replace(/-/g, '+').replace(/_/g, '/');
-      while(encoded.length % 4) encoded += '=';
-      var payload = JSON.parse(atob(encoded));
+      var upstreamId = decodeBase64Url(match[1]);
+      if(upstreamId.indexOf('primary1_') !== 0) return '';
+      var payload = JSON.parse(decodeBase64Url(upstreamId.slice(9)));
       var labels = {muzo:'Muzo',kuwo:'Kuwo',kugou:'Kugou',netease:'NetEase',joox:'JOOX'};
       return labels[payload && payload.source] || '';
     } catch (_) { return ''; }
