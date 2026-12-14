@@ -30,9 +30,10 @@ export class KuwoProvider implements QobuzProvider {
     const seen = new Set<string>();
     return parsed.abslist.flatMap((row): QobuzTrack[] => {
       if (!isRecord(row)) return [];
-      const rid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
       const dcId = stringValue(row.DC_TARGETID);
-      const id = rid || (dcId && dcId !== '0' ? dcId : undefined);
+      const rid = stringValue(row.MUSICRID)?.replace(/^MUSIC_/i, '');
+      // Kuwo's DC_TARGETID is the ID expected by its lossless resolver; MUSICRID is a fallback.
+      const id = dcId && dcId !== '0' ? dcId : rid;
       const title = stringValue(row.SONGNAME) ?? stringValue(row.NAME);
       const formats = stringValue(row.FORMATS) ?? '';
       const minfo = stringValue(row.MINFO) ?? '';
@@ -117,7 +118,9 @@ function decodeHtml(value: string): string {
 }
 function cleanKuwoTitle(value: string): string { return decodeHtml(value); }
 function cleanKuwoArtist(value: string): string {
-  return decodeHtml(value).replace(/\s+/g, ' ').trim();
+  // Kuwo uses ampersands as a multi-artist separator. Decode entities first,
+  // then normalize the separator so Echo does not display raw "&" chains.
+  return decodeHtml(value).replace(/\s*\/{2,}\s*&\s*/g, ', ').replace(/\s*&\s*/g, ', ').replace(/\s+/g, ' ').trim();
 }
 function positiveNumber(value: unknown): number | undefined {
   const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;

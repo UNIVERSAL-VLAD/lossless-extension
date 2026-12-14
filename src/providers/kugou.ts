@@ -34,9 +34,9 @@ export class KugouProvider implements QobuzProvider {
       const cover = isRecord(row.trans_param) ? stringValue(row.trans_param.union_cover) : undefined;
       const artworkURL = kugouArtwork(cover) ?? kugouArtwork(stringValue(row.album_sizable_cover));
       return [{
-        // The normal hash can point to MP3; sqhash is the actual Super Quality
-        // FLAC file hash and must be sent to the lossless resolver.
-        upstreamId: 'kugou:' + sqhash + (duration ? ':' + duration : ''),
+        // sqhash gates FLAC availability, but the Kugou resolver expects the
+        // catalog song hash. Passing sqhash makes the resolver miss the track.
+        upstreamId: 'kugou:' + hash + (duration ? ':' + duration : ''),
         title: cleanText(title), artist: cleanText(stringValue(row.singername) ?? 'Kugou'),
         album: cleanText(stringValue(row.album_name) ?? ''), duration, artworkURL,
         format: 'FLAC', audioQuality: 'LOSSLESS',
@@ -55,7 +55,7 @@ export class KugouProvider implements QobuzProvider {
 
     // Ask both documented lossless tiers. Some mirrors do not implement "flac" and
     // others incorrectly return a lossy URL for "hires"; STREAMINFO remains authoritative.
-    for (const quality of ['flac24bit', 'hires', 'flac']) {
+    for (const quality of ['hires', 'flac']) {
       try {
         const endpoint = new URL(RESOLVER);
         endpoint.searchParams.set('source', 'kg');
