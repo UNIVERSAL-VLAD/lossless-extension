@@ -107,7 +107,7 @@ function installAggregatedSearchMocks(options: { failMuzo?: boolean } = {}) {
       assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-muzo-key');
       return Response.json({ sections: [{ items: [{
         type: 'song', videoId: 'abcdefghijk', title: 'Dancin Vibes',
-        artists: [{ name: 'Roma' }], durationSeconds: 210,
+        subtitle: 'Song • Roma', durationSeconds: 210,
       }] }] });
     }
     if (url.hostname === 'search.kuwo.cn') {
@@ -154,6 +154,7 @@ test('root search aggregates matching results from every enabled provider', asyn
       'muzo', 'kuwo', 'kugou', 'netease', 'joox',
     ]);
     assert.ok(tracks.every(track => track.title === 'Dancin Vibes'));
+    assert.equal(tracks[0].artist, 'Roma', 'Muzo subtitle must not leak the Song type into artist metadata');
     assert.ok(tracks.every(track => decodePayload(track).id.length > 0));
     assert.deepEqual(new Set(mock.hosts), new Set([
       'data.kouzu.in', 'search.kuwo.cn', 'mobiles.kugou.com',
