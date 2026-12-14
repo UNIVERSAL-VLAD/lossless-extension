@@ -101,87 +101,6 @@ function parseKuwo(raw: string): { abslist?: unknown[] } | null {
   try { return JSON.parse(text); } catch { return null; }
 }
 function decodeHtml(value: string): string {
-  let text = value.replace(/\\\\u([0-9a-f]{4})/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
-  for (let i = 0; i < 3; i++) {
-    const decoded = text
-      .replace(/&nbsp;/gi, ' ').replace(/&quot;/gi, '"').replace(/&apos;|&#39;/gi, "'")
-      .replace(/&amp;/gi, '&').replace(/&lt;/gi, '<').replace(/&gt;/gi, '>')
-      .replace(/&#(\\d+);/g, (_m, n) => { const cp = Number(n); return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' '; })
-      .replace(/&#x([0-9a-f]+);/gi, (_m, h) => { const cp = parseInt(h, 16); return cp >= 32 && cp <= 0x10ffff ? String.fromCodePoint(cp) : ' '; });
-    if (decoded === text) break;
-    text = decoded;
-  }
-  return text.replace(/<[^>]*>/g, '').replace(/\\s+/g, ' ').trim();
-}
-function cleanKuwoTitle(value: string): string { return decodeHtml(value); }
-function cleanKuwoArtist(value: string): string {
-  return decodeHtml(value).replace(/\\s*&\\s*/g, ', ').replace(/\\s+/g, ' ').trim();
-}
-function positiveNumber(value: unknown): number | undefined {
-  const n = Number(value); return Number.isFinite(n) && n > 0 ? Math.round(n) : undefined;
-}
-function stringValue(value: unknown): string | undefined {
-  return typeof value === 'string' || typeof value === 'number' ? String(value).trim() || undefined : undefined;
-}
-function isRecord(value: unknown): value is Row { return typeof value === 'object' && value !== null; }
-function kuwoArtwork(value: unknown): string | undefined {
-  const raw = stringValue(value);
-  if (!raw || raw.startsWith('../')) return undefined;
-  const normalized = raw.startsWith('//') ? 'https:' + raw : raw.startsWith('http') ? raw :
-    'https://img4.kuwo.cn/star/albumcover/' + raw.replace(/^\/+/, '').replace(/^120\//, '300/');
-  try {
-    const parsed = new URL(normalized);
-    return parsed.protocol === 'https:' && /(^|\.)kuwo\.(?:cn|com)$/i.test(parsed.hostname) ? parsed.toString() : undefined;
-  } catch { return undefined; }
-}
-function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
-  if (typeof value !== 'string') return undefined;
-  try { const url = new URL(value); return url.protocol === 'https:' && (hostCheck(url.hostname) || (url.hostname === 'yy.kxwa.top' && url.pathname.toLowerCase() === '/kwplay.php')) ? url : undefined; }
-  catch { return undefined; }
-}
-function isKuwoAudioHost(host: string): boolean {
-  const h = host.toLowerCase();
-  return h === 'kuwo.cn' || h.endsWith('.kuwo.cn') || h === 'kuwo.com' || h.endsWith('.kuwo.com');
-}
-function browserUA(): string {
-  return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
-}
-
-async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
-  const response = await fetch(url, {
-    headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
-    redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS),
-  });
-  const finalUrl = new URL(response.url || url);
-  if ((!response.ok && response.status !== 206) || !isKuwoAudioHost(finalUrl.hostname)) {
-    await response.body?.cancel(); return null;
-  }
-  const reader = response.body?.getReader();
-  if (!reader) return null;
-  const bytes: number[] = [];
-  try {
-    while (bytes.length < 42) {
-      const part = await reader.read(); if (part.done) break;
-      for (const b of part.value) { bytes.push(b); if (bytes.length === 42) break; }
-    }
-  } finally { await reader.cancel().catch(() => undefined); }
-  if (bytes.length < 42 || !FLAC.every((b, i) => bytes[i] === b)) return null;
-  const packed = (BigInt(bytes[18]) << 56n) | (BigInt(bytes[19]) << 48n) |
-    (BigInt(bytes[20]) << 40n) | (BigInt(bytes[21]) << 32n) |
-    (BigInt(bytes[22]) << 24n) | (BigInt(bytes[23]) << 16n) |
-    (BigInt(bytes[24]) << 8n) | BigInt(bytes[25]);
-  const sampleRate = Number((packed >> 44n) & 0xfffffn);
-  const bitDepth = Number(((packed >> 36n) & 31n) + 1n);
-  const totalSamples = Number(packed & 0xfffffffffn);
-  if (!sampleRate || !totalSamples || ![16, 20, 24, 32].includes(bitDepth)) return null;
-  const duration = totalSamples / sampleRate;
-  if (expectedDuration && Math.abs(duration - expectedDuration) > Math.max(5, expectedDuration * 0.03)) return null;
-  const totalBytes = parseTotalBytes(response.headers.get('content-range')) ?? positiveNumber(response.headers.get('content-length'));
-  return { url: finalUrl.toString(), sampleRate, bitDepth, bitrate: totalBytes ? Math.round(totalBytes * 8 / duration / 1000) : undefined };
-}
-function parseTotalBytes(value: string | null): number | undefined {
-  const match = value?.match(/\/(\d+)$/); return match ? positiveNumber(match[1]) : undefined;
-}function decodeHtml(value: string): string {
   let text = value.replace(/\\u([0-9a-f]{4})/gi, (_m, hex) => String.fromCharCode(parseInt(hex, 16)));
   for (let i = 0; i < 3; i++) {
     const decoded = text
@@ -208,9 +127,12 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function kuwoArtwork(value: unknown): string | undefined {
   const raw = stringValue(value);
   if (!raw || raw.startsWith('../')) return undefined;
-  const url = raw.startsWith('http') ? raw : 'https://img1.kuwo.cn/' + raw.replace(/^\/+/, '');
-  try { const parsed = new URL(url); return parsed.protocol === 'https:' && /(^|\.)kuwo\.cn$/i.test(parsed.hostname) ? parsed.toString() : undefined; }
-  catch { return undefined; }
+  const normalized = raw.startsWith('//') ? 'https:' + raw : raw.startsWith('http') ? raw :
+    'https://img4.kuwo.cn/star/albumcover/' + raw.replace(/^\/+/, '').replace(/^120\//, '300/');
+  try {
+    const parsed = new URL(normalized);
+    return parsed.protocol === 'https:' && /(^|\.)kuwo\.(?:cn|com)$/i.test(parsed.hostname) ? parsed.toString() : undefined;
+  } catch { return undefined; }
 }
 function safeAudioUrl(value: unknown, hostCheck: (host: string) => boolean): URL | undefined {
   if (typeof value !== 'string') return undefined;
