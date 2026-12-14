@@ -317,7 +317,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
         const isMonochromeHost = sourceUrl.hostname === configuredHost;
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
-        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider;
+        const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
+        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo;
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
             !(isKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
@@ -325,7 +326,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const headers = new Headers();
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
-        if (provider instanceof KuwoProvider || provider instanceof KugouProvider) {
+        if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo) {
           headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
           if (provider instanceof KugouProvider) {
             headers.set("Referer", "https://www.kugou.com/");
@@ -333,7 +334,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           }
         }
         const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
-        if ((provider instanceof KuwoProvider || provider instanceof KugouProvider) &&
+        if ((provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo) &&
             upstreamResponse.url && !isPublicHttpsAudioUrl(new URL(upstreamResponse.url))) {
           await upstreamResponse.body?.cancel();
           throw new AppError(502, "Provider redirected to an unsafe audio host", true, "AUDIO_REDIRECT_INVALID", { stage: "audio_proxy" });
