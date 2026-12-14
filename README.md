@@ -7,6 +7,8 @@ Self-hosted lossless audio addon for Echo Music.
 - ArcoD is also available separately at **`/h`**, with its own browser test page at **`/h/web`**.
 - JOOX is available separately at **`/m`**, with its own browser test page at **`/m/web`**. JOOX stream URLs are requested at `br=999` and checked for the FLAC file signature before playback.
 - Muzo Data is available separately at **`/n`**, with its own browser test page at **`/n/web`**. It searches YouTube Music, checks FLAC availability, verifies the `fLaC` signature, and proxies authenticated Range requests without exposing the API key.
+- Kuwo is available separately at **`/s`** and **`/s/web`**. Search metadata is normalized from Kuwo's `MUSICRID`/`SONGNAME` fields, and only real FLAC streams with matching duration are accepted.
+- Kugou is available separately at **`/t`** and **`/t/web`**. Playback resolves the lossless `sqhash` (not the ordinary MP3 hash), verifies FLAC STREAMINFO, and reuses the validated CDN URL for Range requests.
 
 ## Cloudflare Workers deployment
 
