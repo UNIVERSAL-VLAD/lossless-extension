@@ -3,6 +3,56 @@ import assert from "node:assert/strict";
 import worker from "../src/worker.js";
 import { normalizeTrack } from "../src/normalize.js";
 
+test("root audio proxy does not misroute NetEase tracks through the Muzo-only handler", async () => {
+  const originalFetch = globalThis.fetch;
+  const upstreamId = "primary1_" + Buffer.from(JSON.stringify({
+    source: "netease", id: "416892104", title: "Test NetEase track", artist: "Test Artist",
+  })).toString("base64url");
+  const id = normalizeTrack({ upstreamId, title: "Test NetEase track" }).id;
+  const ranges: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "api.qijieya.cn") {
+      assert.equal(url.searchParams.get("server"), "netease");
+      assert.equal(url.searchParams.get("type"), "url");
+      assert.equal(url.searchParams.get("id"), "416892104");
+      return new Response(null, {
+        status: 302,
+        headers: { Location: "https://m701.music.126.net/test-track.flac" },
+      });
+    }
+    assert.equal(url.hostname, "m701.music.126.net");
+    ranges.push(headers.get("Range") ?? "");
+    const range = headers.get("Range");
+    const bytes = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00]);
+    return new Response(bytes, {
+      status: 206,
+      headers: {
+        "Content-Type": "audio/flac",
+        "Content-Range": range === "bytes=0-15" ? "bytes 0-5/1000" : "bytes 0-5/1000",
+        "Accept-Ranges": "bytes",
+      },
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request(`https://addon.example/audio/${encodeURIComponent(id)}`, {
+        headers: { Range: "bytes=0-5" },
+      }),
+      {},
+    );
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Type"), "audio/flac");
+    assert.ok(ranges.includes("bytes=0-15"), "NetEase stream probe should run");
+    assert.ok(ranges.includes("bytes=0-5"), "client Range should reach the CDN");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 test("Monochrome stream returns its CDN URL directly without a Worker audio proxy", async () => {
   const id = normalizeTrack({ upstreamId: "123456789", title: "Test track" }).id;
   const response = await worker.fetch(
