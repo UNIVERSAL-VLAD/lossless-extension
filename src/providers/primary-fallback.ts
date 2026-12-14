@@ -17,10 +17,8 @@ export type TrackPayload = {
 };
 
 /**
- * Root provider order: Muzo -> Kuwo -> Kugou -> NetEase -> JOOX.
- * ArcoD and Monochrome remain available on their isolated letter routes,
- * but are intentionally excluded from the unprefixed addon until their
- * upstream issues are resolved.
+ * Root search index aggregates results from Muzo, Kuwo, Kugou, NetEase, and JOOX.
+ * ArcoD and Monochrome remain available on their isolated letter routes.
  */
 export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
   private readonly netease: NeteaseProvider;
@@ -39,34 +37,30 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    // Muzo is first so its YouTube Music index is not hidden by unrelated
-    // results from another provider. Only fall back when it has no usable songs.
-    try {
-      const tracks = await this.muzo.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'muzo'));
-    } catch { /* Continue to Kuwo. */ }
+    // Query every enabled root catalog. Each provider is isolated so one
+    // upstream outage cannot hide valid results from the remaining indexes.
+    const results = await Promise.all([
+      this.muzo.search(query, quality, atmos)
+        .then(tracks => tracks.map(track => this.wrapTrack(track, 'muzo')))
+        .catch((): QobuzTrack[] => []),
+      this.kuwo.search(query, quality, atmos)
+        .then(tracks => tracks.map(track => this.wrapTrack(track, 'kuwo')))
+        .catch((): QobuzTrack[] => []),
+      this.kugou.search(query, quality, atmos)
+        .then(tracks => tracks.map(track => this.wrapTrack(track, 'kugou')))
+        .catch((): QobuzTrack[] => []),
+      this.netease.search(query, quality, atmos)
+        .then(tracks => tracks.map(track => this.wrapTrack(track, 'netease')))
+        .catch((): QobuzTrack[] => []),
+      this.joox.search(query, quality, atmos)
+        .then(tracks => tracks.map(track => this.wrapTrack(track, 'joox')))
+        .catch((): QobuzTrack[] => []),
+    ]);
 
-    try {
-      const tracks = await this.kuwo.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'kuwo'));
-    } catch { /* Continue to Kugou. */ }
-
-    try {
-      const tracks = await this.kugou.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'kugou'));
-    } catch { /* Continue to NetEase. */ }
-
-    try {
-      const tracks = await this.netease.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'netease'));
-    } catch { /* Continue to JOOX. */ }
-
-    try {
-      const tracks = await this.joox.search(query, quality, atmos);
-      if (tracks.length) return tracks.map(track => this.wrapTrack(track, 'joox'));
-    } catch { /* All currently enabled root providers failed. */ }
-
-    return [];
+    // Promise.all preserves the declared provider order while requests run
+    // concurrently. Keep cross-provider duplicates: each entry has its own
+    // signed source ID and independently resolvable stream.
+    return results.flat();
   }
 
   async getStream(trackId: string, quality: Quality, atmos: string): Promise<QobuzStream | null> {

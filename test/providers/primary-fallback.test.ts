@@ -88,164 +88,93 @@ test('matching ISRC takes priority over translated titles', () => {
 import { loadConfig } from '../../src/config.js';
 import { PrimaryFallbackProvider } from '../../src/providers/primary-fallback.js';
 
-function muzoPayload(items: Array<Record<string, unknown>>) {
-  return { sections: [{ items }] };
-}
-
-function song(id: string, title: string, artist: string) {
-  return { type: 'song', videoId: id, title, artists: [{ name: artist }], durationSeconds: 210 };
-}
-
 const TEST_ENV = { MUZO_API_KEY: 'test-muzo-key' };
 
-test('root search uses Muzo first and does not query disabled providers when it has results', async () => {
+function decodePayload(track: { upstreamId: string }) {
+  return JSON.parse(Buffer.from(track.upstreamId.slice(9), 'base64url').toString('utf8'));
+}
+
+function installAggregatedSearchMocks(options: { failMuzo?: boolean } = {}) {
   const originalFetch = globalThis.fetch;
   const hosts: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(String(input));
     hosts.push(url.hostname);
-    assert.equal(url.hostname, 'data.kouzu.in');
-    assert.equal(url.pathname, '/api/v1/ytm/search');
-    assert.equal(url.searchParams.get('q'), 'Self Aware');
-    assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-muzo-key');
-    return Response.json(muzoPayload([song('abcdefghijk', 'Self Aware', 'Rivers Cuomo')]));
-  }) as typeof fetch;
-
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
-    const tracks = await provider.search('Self Aware', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Self Aware');
-    assert.equal(tracks[0]?.format, 'flac');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'muzo');
-    assert.deepEqual(hosts, ['data.kouzu.in']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-
-test('root search falls back to Kuwo after Muzo has no results', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
-    assert.equal(url.hostname, 'search.kuwo.cn');
-    assert.equal(url.pathname, '/r.s');
-    assert.equal(url.searchParams.get('all'), 'Numb Linkin Park');
-    return Response.json({ abslist: [{
-      DC_TARGETID: 'kw-12345', MUSICRID: 'MUSIC_99999',
-      SONGNAME: 'Numb', ARTIST: 'Linkin Park', ALBUM: 'Meteora',
-      DURATION: '185', FORMATS: 'ALFLAC',
-    }] });
-  }) as typeof fetch;
-
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
-    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Numb');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'kuwo');
-    assert.equal(payload.id, 'kuwo:kw-12345:185');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-
-test('root search falls back to Kugou after Muzo and Kuwo have no results', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
-    if (url.hostname === 'search.kuwo.cn') return Response.json({ abslist: [] });
-    assert.equal(url.hostname, 'mobiles.kugou.com');
-    assert.equal(url.pathname, '/api/v3/search/song');
-    return Response.json({ status: 1, data: { info: [{
-      hash: 'aa11bb22cc33dd44ee55ff6677889900',
-      sqhash: '11223344556677889900aabbccddeeff',
-      songname: 'Numb', singername: 'Linkin Park', album_name: 'Meteora',
-      duration: 185, sqfilesize: 25000000,
-    }] } });
-  }) as typeof fetch;
-
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
-    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Numb');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'kugou');
-    assert.equal(payload.id, 'kugou:aa11bb22cc33dd44ee55ff6677889900:11223344556677889900aabbccddeeff:185::');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn', 'mobiles.kugou.com']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('root search falls back to NetEase when Muzo, Kuwo, and Kugou have no results', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
-    if (url.hostname === 'search.kuwo.cn') return Response.json({ abslist: [] });
-    assert.equal(url.hostname, 'music.163.com');
-    assert.equal(url.pathname, '/api/search/get');
-    assert.equal(init?.method, 'POST');
-    const form = new URLSearchParams(String(init?.body ?? ''));
-    assert.equal(form.get('s'), 'Numb Linkin Park');
-    return Response.json({ result: { songs: [{
-      id: 123456, name: 'Numb', artists: [{ name: 'Linkin Park' }],
-      album: { name: 'Meteora' }, dt: 185000,
-    }] } });
-  }) as typeof fetch;
-
-  try {
-    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
-    const tracks = await provider.search('Numb Linkin Park', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'netease');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn', 'mobiles.kugou.com', 'music.163.com']);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-test('root search uses JOOX fifth after Kuwo, Kugou, and NetEase', async () => {
-  const originalFetch = globalThis.fetch;
-  const hosts: string[] = [];
-  globalThis.fetch = (async (input: RequestInfo | URL) => {
-    const url = new URL(String(input));
-    hosts.push(url.hostname);
-    if (url.hostname === 'data.kouzu.in') return Response.json(muzoPayload([]));
-    if (url.hostname === 'search.kuwo.cn') return Response.json({ abslist: [] });
-    if (url.hostname === 'mobiles.kugou.com') return Response.json({ status: 1, data: { info: [] } });
-    if (url.hostname === 'music.163.com') return Response.json({ result: { songs: [] } });
+    if (url.hostname === 'data.kouzu.in') {
+      assert.equal(url.pathname, '/api/v1/ytm/search');
+      assert.equal(url.searchParams.get('q'), 'Dancin Vibes Roma');
+      if (options.failMuzo) return new Response('upstream unavailable', { status: 503 });
+      assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-muzo-key');
+      return Response.json({ sections: [{ items: [{
+        type: 'song', videoId: 'abcdefghijk', title: 'Dancin Vibes',
+        artists: [{ name: 'Roma' }], durationSeconds: 210,
+      }] }] });
+    }
+    if (url.hostname === 'search.kuwo.cn') {
+      assert.equal(url.pathname, '/r.s');
+      return Response.json({ abslist: [{
+        DC_TARGETID: 'kuwo-1', MUSICRID: 'MUSIC_kuwo-1',
+        SONGNAME: 'Dancin Vibes', ARTIST: 'Roma', ALBUM: 'Test',
+        DURATION: '210', FORMATS: 'ALFLAC',
+      }] });
+    }
+    if (url.hostname === 'mobiles.kugou.com') {
+      assert.equal(url.pathname, '/api/v3/search/song');
+      return Response.json({ status: 1, data: { info: [{
+        hash: 'aa11bb22cc33dd44ee55ff6677889900',
+        sqhash: '11223344556677889900aabbccddeeff',
+        songname: 'Dancin Vibes', singername: 'Roma', album_name: 'Test',
+        duration: 210, sqfilesize: 25000000,
+      }] } });
+    }
+    if (url.hostname === 'music.163.com') {
+      assert.equal(url.pathname, '/api/search/get');
+      const form = new URLSearchParams(String(init?.body ?? ''));
+      assert.equal(form.get('s'), 'Dancin Vibes Roma');
+      return Response.json({ result: { songs: [{
+        id: 123456, name: 'Dancin Vibes', artists: [{ name: 'Roma' }],
+        album: { name: 'Test' }, dt: 210000,
+      }] } });
+    }
     assert.equal(url.hostname, 'music-api.gdstudio.xyz');
     assert.equal(url.searchParams.get('types'), 'search');
     assert.equal(url.searchParams.get('source'), 'joox');
-    return Response.json([{ id: 'joox-123', name: 'Fallback track', artist: 'Test Artist' }]);
+    return Response.json([{ id: 'joox-1', name: 'Dancin Vibes', artist: 'Roma', play_duration: 210 }]);
   }) as typeof fetch;
+  return { hosts, restore: () => { globalThis.fetch = originalFetch; } };
+}
 
+test('root search aggregates matching results from every enabled provider', async () => {
+  const mock = installAggregatedSearchMocks();
   try {
     const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
-    const tracks = await provider.search('Fallback track', 'LOSSLESS', 'auto');
-    assert.equal(tracks.length, 1);
-    assert.equal(tracks[0]?.title, 'Fallback track');
-    const payload = JSON.parse(Buffer.from(tracks[0]!.upstreamId.slice(9), 'base64url').toString('utf8'));
-    assert.equal(payload.source, 'joox');
-    assert.deepEqual(hosts, ['data.kouzu.in', 'search.kuwo.cn', 'mobiles.kugou.com', 'music.163.com', 'music-api.gdstudio.xyz']);
+    const tracks = await provider.search('Dancin Vibes Roma', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 5);
+    assert.deepEqual(tracks.map(track => decodePayload(track).source), [
+      'muzo', 'kuwo', 'kugou', 'netease', 'joox',
+    ]);
+    assert.ok(tracks.every(track => track.title === 'Dancin Vibes'));
+    assert.ok(tracks.every(track => decodePayload(track).id.length > 0));
+    assert.deepEqual(new Set(mock.hosts), new Set([
+      'data.kouzu.in', 'search.kuwo.cn', 'mobiles.kugou.com',
+      'music.163.com', 'music-api.gdstudio.xyz',
+    ]));
   } finally {
-    globalThis.fetch = originalFetch;
+    mock.restore();
+  }
+});
+
+test('root search keeps results from the other providers when one catalog fails', async () => {
+  const mock = installAggregatedSearchMocks({ failMuzo: true });
+  try {
+    const provider = new PrimaryFallbackProvider(loadConfig(TEST_ENV));
+    const tracks = await provider.search('Dancin Vibes Roma', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 4);
+    assert.deepEqual(tracks.map(track => decodePayload(track).source), [
+      'kuwo', 'kugou', 'netease', 'joox',
+    ]);
+    assert.equal(mock.hosts.length, 5);
+  } finally {
+    mock.restore();
   }
 });
