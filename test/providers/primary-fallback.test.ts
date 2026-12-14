@@ -106,7 +106,7 @@ function installAggregatedSearchMocks(options: { failMuzo?: boolean } = {}) {
       if (options.failMuzo) return new Response('upstream unavailable', { status: 503 });
       assert.equal(new Headers(init?.headers).get('X-API-Key'), 'test-muzo-key');
       return Response.json({ sections: [{ items: [{
-        type: 'song', videoId: 'muzo-1', title: 'Dancin Vibes',
+        type: 'song', videoId: 'abcdefghijk', title: 'Dancin Vibes',
         artists: [{ name: 'Roma' }], durationSeconds: 210,
       }] }] });
     }
