@@ -77,7 +77,7 @@ export class KugouProvider implements QobuzProvider {
           quality: 'LOSSLESS', manifest: 'none', encrypted: false,
           sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
         };
-        this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 45_000 });
+        this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
         return stream;
       } catch {
         // Try the next lossless tier if this mirror is unavailable or stale.
