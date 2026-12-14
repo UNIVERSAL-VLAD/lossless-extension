@@ -194,16 +194,16 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       }
     });
 
-    if (provider instanceof MuzoProvider || provider instanceof PrimaryFallbackProvider) {
+    if (provider instanceof MuzoProvider) {
+      // The isolated Muzo addon can use its authenticated audio proxy directly.
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (_params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "muzo_audio_id" });
         const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
-        if (!upstreamId || !(provider instanceof MuzoProvider ? upstreamId.startsWith("muzo:") : provider.isMuzoTrack(upstreamId)))
+        if (!upstreamId || !upstreamId.startsWith("muzo:"))
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "muzo_audio_id" });
-        if (provider instanceof MuzoProvider) return provider.fetchAudio(upstreamId, request);
-        return provider.fetchMuzoAudio(upstreamId, request);
+        return provider.fetchAudio(upstreamId, request);
       });
     }
 
@@ -306,7 +306,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "audio_id" });
 
-        // Muzo audio is verified during /stream. Avoid probing it again for every Range request.
+        // Root Muzo audio is verified during /stream. Keep its authenticated proxy,
+        // but let every other root provider continue through the generic audio proxy.
         if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))
           return provider.fetchMuzoAudio(upstreamId, request);
 
