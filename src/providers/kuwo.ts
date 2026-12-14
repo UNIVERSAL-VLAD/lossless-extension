@@ -15,7 +15,9 @@ export class KuwoProvider implements QobuzProvider {
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     const url = new URL(SEARCH_URL);
     for (const [key, value] of Object.entries({
-      all: query, ft: 'music', rformat: 'json', encoding: 'utf8', pn: '0', rn: '30', vipver: '1',
+      client: 'kt', all: query, uid: '0', ver: 'kwplayer_ar_9.2.2.1', vipver: '1',
+      show_copyright_off: '1', new_format: '1', ft: 'music', rformat: 'json',
+      encoding: 'utf8', pn: '0', rn: '30',
     })) url.searchParams.set(key, value);
     const response = await fetch(url, {
       headers: { accept: 'application/json,text/plain,*/*', 'user-agent': browserUA() },
