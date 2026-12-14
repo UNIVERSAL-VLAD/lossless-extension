@@ -96,7 +96,7 @@ function isPublicHttpsUrl(url: URL): boolean {
   const host = url.hostname.toLowerCase().replace(/\\.+$/, '');
   if (url.protocol !== 'https:' || !host.includes('.') || host === 'localhost' ||
       host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal') ||
-      /^\\d{1,3}(?:\\.\\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
+      /^\d{1,3}(?:\.\d{1,3}){3}$/.test(host) || host.includes(':')) return false;
   return true;
 }
 function cleanText(value: string): string {
