@@ -2,9 +2,9 @@
 
 > **Made for [Echo Music](https://github.com/EchoMusicApp/Echo-Music)** — a community-built lossless audio extension.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UNIVERSAL-VLAD/lossless-extension)
+[![Connect this repository to Cloudflare](https://img.shields.io/badge/Cloudflare-Create%20your%20Worker-F38020?logo=cloudflare&logoColor=white)](https://dash.cloudflare.com/?to=/:account/workers-and-pages)
 
-**Deploy your own copy with one click.** You will need a Cloudflare account, a GitHub account, and a free Muzo API key. Follow the short guide below.
+**Create your own Worker, connected directly to this repository.** No fork or copied repository is needed. When `main` is updated, Cloudflare can automatically build and deploy the latest version to your Worker.
 
 ---
 
@@ -32,22 +32,26 @@ You need:
 - A GitHub account.
 - A free Muzo Data API key. You will get this in Step 3.
 
-### 1. Deploy to Cloudflare
+### 1. Connect the original repository to Cloudflare
 
-Click the **Deploy to Cloudflare** button at the top of this page.
+Click **Create your Worker** at the top of this page. This opens Cloudflare directly; it does not use the Deploy to Cloudflare template button and does not create a fork.
 
-1. Sign in to Cloudflare when asked.
-2. Connect your GitHub account and allow Cloudflare to access it.
-3. Cloudflare will create a copy of this project in your GitHub account.
-4. Choose a name for your Worker, then continue with the deployment.
-5. Wait for Cloudflare to finish deploying it.
-
-If Cloudflare asks for build settings, use:
+1. Sign in to Cloudflare or create a free account.
+2. Open **Workers & Pages** and select **Create application**.
+3. Choose **GitHub** and authorize the Cloudflare Workers & Pages app if asked.
+4. Select the original repository: `UNIVERSAL-VLAD/lossless-extension`. Do not select a fork or a personal copy.
+5. Select the `main` branch as the production branch.
+6. Set the Worker name to exactly `lossless-extension`. This must match the name in the repository\u2019s `wrangler.toml` file.
+7. Use these build settings:
 
 | Setting | Value |
 |---|---|
 | Build command | `npm run build` |
 | Deploy command | `npx wrangler deploy` |
+
+8. Select **Save and Deploy** and wait for the first deployment to finish.
+
+Cloudflare will now watch the connected `main` branch. New commits pushed to `main` trigger automatic builds and deployments. Each user gets a separate Worker in their own Cloudflare account, but all can run the code from the same original repository.
 
 ### 2. Get your free Muzo key
 
