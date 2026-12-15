@@ -2,7 +2,7 @@ import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { filterRelevantSearchResults, normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
@@ -130,7 +130,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       try {
-        const tracks = (await provider.search(query, quality, atmos)).flatMap(track => {
+        const tracks = filterRelevantSearchResults(query, await provider.search(query, quality, atmos)).flatMap(track => {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
