@@ -4,7 +4,6 @@ export interface Config {
   requestTimeoutMs: number;
   upstreamRetries: number;
   cacheTtlMs: number;
-  idSecret: string;
   provider: "monochrome";
   apiBaseUrl?: string;
   lastBabeBaseUrl?: string;
@@ -32,7 +31,6 @@ export function loadConfig(env: Environment = process.env): Config {
     requestTimeoutMs: positiveInt(env, "REQUEST_TIMEOUT_MS", 6000),
     upstreamRetries: positiveInt(env, "UPSTREAM_RETRIES", 1),
     cacheTtlMs: positiveInt(env, "CACHE_TTL_SECONDS", 300) * 1000,
-    idSecret: env.QOBUZ_ID_SECRET ?? "qobuz-EchoMusic-id-secret-v1",
     provider: "monochrome",
     apiBaseUrl: env.QOBUZ_API_BASE_URL ?? env.QOBUZ_UPSTREAM_BASE_URL ?? "https://qobuz-dll.foreyou.workers.dev",
     lastBabeBaseUrl: env.LASTBABE_BASE_URL ?? "https://lastbabe.velixir.run",
