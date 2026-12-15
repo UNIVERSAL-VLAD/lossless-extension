@@ -8,6 +8,7 @@ import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import {
+  filterRelevantSearchResults,
   normalizeTrack,
   streamResponse,
   upstreamIdFromPublicId,
@@ -114,7 +115,7 @@ function registerAddon(
         },
       );
     try {
-      const tracks = (await provider.search(query, quality, atmos)).flatMap(
+      const tracks = filterRelevantSearchResults(query, await provider.search(query, quality, atmos)).flatMap(
         (track) => {
           try {
             return [normalizeTrack(track)];
