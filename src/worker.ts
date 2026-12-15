@@ -131,7 +131,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       try {
         const tracks = (await provider.search(query, quality, atmos)).flatMap(track => {
-          try { return [normalizeTrack(track, config.idSecret)]; } catch { return []; }
+          try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
         return json({ tracks }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
@@ -150,7 +150,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isNumericNetEaseId = /^\d{1,20}$/.test(id);
         if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
-        const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_stream_id" });
         const quality = parseQuality(params.get("quality") ?? undefined);
@@ -163,7 +163,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const atmos = params.get("atmos") ?? "auto";
       const id = decodeURIComponent(rawId ?? "");
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
-      const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+      const upstreamId = upstreamIdFromPublicId(id);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
       const stream = await provider.getStream(upstreamId, quality, atmos);
       if (!stream) throw notFound("track not available");
@@ -200,7 +200,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "muzo_audio_id" });
-        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId || !upstreamId.startsWith("muzo:"))
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "muzo_audio_id" });
         return provider.fetchAudio(upstreamId, request);
@@ -214,7 +214,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_audio_id" });
-        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "debug_audio_id" });
 
@@ -302,7 +302,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const id = decodeURIComponent(rawId ?? "");
         if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "audio_id" });
-        const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+        const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "audio_id" });
 
@@ -364,7 +364,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
     }
   };
 
-  // ArcoD is primary on the unprefixed addon, followed by Muzo, NetEase, JOOX, and Monochrome.
+  // The unprefixed addon combines Muzo, Kuwo, Kugou, NetEase, and JOOX.
   registerAddon("", new PrimaryFallbackProvider(config), manifests.root);
   registerAddon("/a", createSourceProvider(config, "qobuzdl"), manifests.qobuzdl);
   registerAddon("/b", createSourceProvider(config, "lastbabe"), manifests.lastbabe);
