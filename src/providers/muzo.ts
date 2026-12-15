@@ -147,8 +147,11 @@ function isVideoResult(row: Row, subtitle?: string, artist?: string): boolean {
 
 function isGenericArtistLabel(value?: string): boolean {
   if (!value) return false;
-  const normalized = value.trim().toLowerCase().replace(/\s*[•·|].*$/, '').trim();
-  return /^(video|music video|official video|song|album|artist|music)$/i.test(normalized);
+  const normalized = value.trim().toLowerCase();
+  // Video labels may include duration or other metadata after a separator.
+  // "Song • Artist", however, is a valid Muzo subtitle format.
+  return /^(video|music video|official video)(?:\s*[•·|].*)?$/i.test(normalized) ||
+    /^(song|album|artist|music)$/i.test(normalized);
 }
 
 function artistNames(value: unknown): string | undefined {
