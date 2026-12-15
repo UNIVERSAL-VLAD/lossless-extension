@@ -325,7 +325,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
             !(isKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
-        const headers = new Headers();
+        const headers = new Headers({ "Accept-Encoding": "identity" });
         const range = request.headers.get("Range");
         if (range) headers.set("Range", range);
         if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) {
@@ -344,17 +344,22 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!upstreamResponse.ok && upstreamResponse.status !== 206)
           return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
 
+        const upstreamType = upstreamResponse.headers.get("Content-Type");
+        const fallbackType = stream.format === "mp3" ? "audio/mpeg" :
+          stream.format === "aac" ? "audio/aac" : stream.format === "m4a" ? "audio/mp4" : "audio/flac";
         const responseHeaders = new Headers({
-          "Content-Type": stream.format === "mp3" ? "audio/mpeg" : "audio/flac",
+          "Content-Type": upstreamType?.toLowerCase().startsWith("audio/") ? upstreamType : fallbackType,
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",
           "Access-Control-Expose-Headers": "Accept-Ranges, Content-Length, Content-Range",
           "Content-Disposition": "inline",
-          "Cache-Control": "public, max-age=300",
+          // Do not cache partial byte-range responses; players may request different ranges.
+          "Cache-Control": "private, no-store",
         });
         for (const name of ["Content-Length", "Content-Range", "ETag", "Last-Modified"])
-          if (upstreamResponse.headers.has(name))
+          if (upstreamResponse.headers.has(name) &&
+              !(name === "Content-Length" && upstreamResponse.headers.has("Content-Encoding")))
             responseHeaders.set(name, upstreamResponse.headers.get(name)!);
         return new Response(request.method === "HEAD" ? null : upstreamResponse.body, {
           status: upstreamResponse.status,
