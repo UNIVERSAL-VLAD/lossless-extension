@@ -1,12 +1,28 @@
 Cloudflare Workers deployment
 
-Recommended: use the Deploy to Cloudflare button in README.md.
-No terminal commands or Qobuz-specific secrets are required.
+Recommended: use the "Create your Worker" button in README.md.
+It opens the Cloudflare dashboard. Unlike the Deploy to Cloudflare template button,
+this method connects a Worker directly to the original GitHub repository and does
+not create a fork or repository copy.
 
-After Cloudflare creates and deploys your Worker:
+Browser setup:
+1. Sign in to Cloudflare or create an account.
+2. Open Workers & Pages -> Create application -> GitHub.
+3. Authorize the Cloudflare Workers & Pages app if prompted.
+4. Select UNIVERSAL-VLAD/lossless-extension (the original repository, not a fork).
+5. Select main as the production branch.
+6. Set the Worker name to exactly "lossless-extension" (it must match wrangler.toml).
+7. Set the build command to "npm run build".
+8. Set the deploy command to "npx wrangler deploy".
+9. Save and deploy.
+
+Cloudflare will automatically build and deploy new commits pushed to main.
+Each user owns a separate Worker in their own Cloudflare account.
+
+After the first deployment:
 1. Create a free Muzo Data account at https://data.kouzu.in/.
 2. Copy your Muzo API key (it starts with muzo_live_).
-3. In Cloudflare, open Workers & Pages and select your new Worker.
+3. In Cloudflare, open Workers & Pages and select your Worker.
 4. Open Settings -> Variables and Secrets.
 5. Add MUZO_API_KEY as a Secret, paste your key, and save/deploy.
 6. Open https://YOUR-WORKER-URL/health and confirm {"ok":true}.
