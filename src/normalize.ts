@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import type { PublicTrack, QobuzStream, QobuzTrack, Quality } from "./types.js";
 
-const DEFAULT_ID_SECRET = "qobuz-EchoMusic-id-secret-v1";
+const DEFAULT_ID_SECRET = "lossless-extension-track-id-v1";
 
 export function publicId(
   track: QobuzTrack,
