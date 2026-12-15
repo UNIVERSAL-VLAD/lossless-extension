@@ -32,7 +32,7 @@ export class MuzoProvider implements QobuzProvider {
       if (isVideoResult(row, subtitle, suppliedArtist)) return [];
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
       seen.add(id);
-      const subtitleArtist = subtitle?.replace(/^Song\\s*[•·]\\s*/i, '').split(/[•·]/)[0]?.trim();
+      const subtitleArtist = subtitle?.replace(/^Song\s*[•·]\s*/i, '').split(/[•·]/)[0]?.trim();
       const artist = suppliedArtist ?? (isGenericArtistLabel(subtitleArtist) ? undefined : subtitleArtist);
       const duration = Number(row.durationSeconds);
       const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
@@ -147,7 +147,7 @@ function isVideoResult(row: Row, subtitle?: string, artist?: string): boolean {
 
 function isGenericArtistLabel(value?: string): boolean {
   if (!value) return false;
-  const normalized = value.trim().toLowerCase().replace(/\\s*[•·|].*$/, '').trim();
+  const normalized = value.trim().toLowerCase().replace(/\s*[•·|].*$/, '').trim();
   return /^(video|music video|official video|song|album|artist|music)$/i.test(normalized);
 }
 
