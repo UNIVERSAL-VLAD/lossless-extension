@@ -1,16 +1,38 @@
-Cloudflare Workers (recommended)
-- Worker entry point: src/worker.ts
-- Deploy with: npm ci && npm run deploy:worker
-- Configure QOBUZ_ID_SECRET as a Worker secret.
-- Optional: set MONOCHROME_BASE_URL and NETEASE_METING_BASE_URL.
+Cloudflare Workers deployment
+
+Recommended: use the "Create your Worker" button in README.md.
+It opens the Cloudflare dashboard. Unlike the Deploy to Cloudflare template button,
+this method connects a Worker directly to the original GitHub repository and does
+not create a fork or repository copy.
+
+Browser setup:
+1. Sign in to Cloudflare or create an account.
+2. Open Workers & Pages -> Create application -> GitHub.
+3. Authorize the Cloudflare Workers & Pages app if prompted.
+4. Select UNIVERSAL-VLAD/lossless-extension (the original repository, not a fork).
+5. Select main as the production branch.
+6. Set the Worker name to exactly "lossless-extension" (it must match wrangler.toml).
+7. Set the build command to "npm run build".
+8. Set the deploy command to "npx wrangler deploy".
+9. Save and deploy.
+
+Cloudflare will automatically build and deploy new commits pushed to main.
+Each user owns a separate Worker in their own Cloudflare account.
+
+After the first deployment:
+1. Create a free Muzo Data account at https://data.kouzu.in/.
+2. Copy your Muzo API key (it starts with muzo_live_).
+3. In Cloudflare, open Workers & Pages and select your Worker.
+4. Open Settings -> Variables and Secrets.
+5. Add MUZO_API_KEY as a Secret, paste your key, and save/deploy.
+6. Open https://YOUR-WORKER-URL/health and confirm {"ok":true}.
+7. Add the base Worker URL to Echo Music as a custom extension server.
 
 Routes:
-- / : main Echo Music addon (Monochrome)
+- / : main Echo Music addon; searches Muzo, Kuwo, Kugou, NetEase, and JOOX
 - /manifest.json : main addon manifest
-- /g or /g/ : isolated NetEase test manifest
-- /g/manifest.json : NetEase manifest
-- /g/search?q=... : NetEase search
-- /g/stream/<id> : NetEase stream resolution
-- /health : health check
+- /health : Worker health check
+- /g, /m, /n, /s, /t : isolated provider test manifests
+- /g/web, /m/web, /n/web, /s/web, /t/web : browser test pages
 
-For the legacy Node/Vercel entry point, run npm ci && npm run build before starting dist/server.js.
+The main Echo Music setup uses the base Worker URL, not a letter route.

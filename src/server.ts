@@ -117,7 +117,7 @@ function registerAddon(
       const tracks = (await provider.search(query, quality, atmos)).flatMap(
         (track) => {
           try {
-            return [normalizeTrack(track, config.idSecret)];
+            return [normalizeTrack(track)];
           } catch {
             return [];
           }
@@ -155,7 +155,7 @@ function registerAddon(
       const id = decodeURIComponent(rawId ?? "");
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
         throw notFound("track not found");
-      const upstreamId = upstreamIdFromPublicId(id, config.idSecret);
+      const upstreamId = upstreamIdFromPublicId(id);
       if (!upstreamId) throw notFound("track not available");
       const stream = await provider.getStream(upstreamId, quality, atmos);
       if (!stream) throw notFound("track not available");

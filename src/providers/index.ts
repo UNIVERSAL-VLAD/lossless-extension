@@ -17,7 +17,7 @@ export type IsolatedSource =
   | 'instable' | 'netease' | 'arcod' | 'qobuzmirror' | 'audius' | 'archive' | 'jamendo' | 'joox' | 'muzo' | 'kuwo' | 'kugou';
 
 export function createProvider(config: Config): QobuzProvider {
-  // Keep the normal addon unchanged: Monochrome only, with no cross-source fallback.
+  // Legacy Node server entry point: use Monochrome as its standalone provider. The Cloudflare Worker root uses PrimaryFallbackProvider.
   return new MonochromeProvider(config);
 }
 
