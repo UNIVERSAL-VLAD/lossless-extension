@@ -73,7 +73,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
   const providerWebPage = (prefix: string, name: string) => homePage
     .replace("xhr('/search?", `xhr('${prefix}/search?`)
     .replace("xhr('/stream/", `xhr('${prefix}/stream/`)
-    .replace("six providers racing for the best result.", `Search and stream music from ${name}.`)
+    .replace("Search five music catalogs at once. Results come from Muzo, Kuwo, Kugou, NetEase, and JOOX; each track is streamed by the provider that found it.", `Search and stream music from ${name}.`)
     .replace("<title>Echo Music · Lossless</title>", `<title>Echo Music · ${name} FLAC</title>`);
   const neteaseWebPage = providerWebPage("/g", "NetEase");
   const arcodWebPage = providerWebPage("/h", "ArcoD");
