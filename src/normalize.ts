@@ -56,6 +56,36 @@ export function normalizeTrack(
   };
 }
 
+/**
+ * Japanese, Chinese, and Korean searches are especially prone to unrelated
+ * transliterated/English results from broad catalog endpoints. For these
+ * queries, only keep tracks whose title or artist actually contains the query.
+ * This is shared by the root search and every isolated letter route.
+ */
+export function filterRelevantSearchResults<T extends { title: string; artist?: string }>(
+  query: string,
+  tracks: T[],
+): T[] {
+  const normalizedQuery = normalizeSearchText(query);
+  if (!normalizedQuery || !/[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]/u.test(query))
+    return tracks;
+
+  const matches = tracks.filter(track =>
+    normalizeSearchText(track.title).includes(normalizedQuery) ||
+    normalizeSearchText(track.artist ?? "").includes(normalizedQuery),
+  );
+  return matches.sort((a, b) => {
+    const titleA = normalizeSearchText(a.title);
+    const titleB = normalizeSearchText(b.title);
+    const score = (title: string) => title === normalizedQuery ? 0 : title.startsWith(normalizedQuery) ? 1 : 2;
+    return score(titleA) - score(titleB);
+  });
+}
+
+function normalizeSearchText(value: string): string {
+  return value.normalize("NFKC").toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, "");
+}
+
 export function streamResponse(
   stream: QobuzStream,
   requested: Quality,
