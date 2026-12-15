@@ -46,7 +46,7 @@ Add these values:
 
 | Name | Required? | What it does |
 |---|---|---|
-| `MUZO_API_KEY` | Recommended for all five root providers | Enables Muzo search and its verified audio proxy. Without it, the other root providers can still be used. |
+| `MUZO_API_KEY` | Needed for Muzo (one of the five root providers) | Enables Muzo search and its verified audio proxy. Without it, the other root providers can still be used. |
 | `QOBUZ_ID_SECRET` | Strongly recommended | A private random secret used to sign track IDs. Use your own value; do not share it. |
 
 For `QOBUZ_ID_SECRET`, generate a random value with:
