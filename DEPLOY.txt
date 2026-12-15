@@ -1,22 +1,35 @@
 Lossless Extension — beginner deployment notes
 
-Read README.md for the full step-by-step guide with exact button names.
+Read README.md for the full step-by-step guide.
 
-Important:
-- Cloudflare Workers Builds can only connect GitHub repositories that the connecting GitHub account is allowed to give Cloudflare access to.
-- Since this repository belongs to the project owner, most users must first create a fork in their own GitHub account.
-- Cloudflare deploys from that fork's main branch. It does NOT automatically sync the fork with the original repository.
-- To update: open the fork on GitHub -> Sync fork -> Update branch. Cloudflare then automatically deploys the new commit from the fork.
+Deployment:
+- Use the Deploy to Cloudflare button in README.md, or open Workers & Pages -> Create application.
+- Choose "Clone a public repository via Git URL".
+- Enter: https://github.com/UNIVERSAL-VLAD/lossless-extension
+- Cloudflare clones the public project into a GitHub repository under your own account and deploys a separate Worker in your Cloudflare account.
+- You do not need to create a fork manually or host a shared Worker.
 
 Cloudflare settings:
-- Worker name: lossless-extension (must match wrangler.toml)
+- Worker name: lossless-extension (must match wrangler.toml unless Cloudflare customizes it)
 - Production branch: main
 - Root directory: /
 - Build command: npm run build
 - Deploy command: npx wrangler deploy
 
+Automatic updates:
+- The copied repository includes a GitHub Actions workflow named "Sync upstream updates".
+- It checks UNIVERSAL-VLAD/lossless-extension main every 6 hours.
+- When updates exist, it merges them into the user's main branch and pushes.
+- Cloudflare Workers Builds automatically deploys the pushed commit.
+- To update immediately: GitHub repository -> Actions -> Sync upstream updates -> Run workflow.
+- GitHub Actions must be enabled. The workflow uses the repository's built-in GITHUB_TOKEN with Contents write permission; no personal access token is required.
+- If a merge cannot be completed, the workflow fails without pushing a partial update.
+
+Muzo:
+- Add a Cloudflare Secret named MUZO_API_KEY containing the user's own Muzo key (starts with muzo_live_).
+- The key is stored in Cloudflare, not in GitHub.
+
 After deployment:
-- Add a Cloudflare Secret named MUZO_API_KEY containing the Muzo key (starts with muzo_live_).
 - Browser player: open the base Worker URL.
 - Health check: append /health; expected response: {"ok":true}.
 - Echo Music custom server: use the base Worker URL only.
