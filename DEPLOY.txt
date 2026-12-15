@@ -1,38 +1,25 @@
-Cloudflare Workers deployment
+Lossless Extension — beginner deployment notes
 
-Recommended: use the "Create your Worker" button in README.md.
-It opens the Cloudflare dashboard. Unlike the Deploy to Cloudflare template button,
-this method connects a Worker directly to the original GitHub repository and does
-not create a fork or repository copy.
+Read README.md for the full step-by-step guide with exact button names.
 
-Browser setup:
-1. Sign in to Cloudflare or create an account.
-2. Open Workers & Pages -> Create application -> GitHub.
-3. Authorize the Cloudflare Workers & Pages app if prompted.
-4. Select UNIVERSAL-VLAD/lossless-extension (the original repository, not a fork).
-5. Select main as the production branch.
-6. Set the Worker name to exactly "lossless-extension" (it must match wrangler.toml).
-7. Set the build command to "npm run build".
-8. Set the deploy command to "npx wrangler deploy".
-9. Save and deploy.
+Important:
+- Cloudflare Workers Builds can only connect GitHub repositories that the connecting GitHub account is allowed to give Cloudflare access to.
+- Since this repository belongs to the project owner, most users must first create a fork in their own GitHub account.
+- Cloudflare deploys from that fork's main branch. It does NOT automatically sync the fork with the original repository.
+- To update: open the fork on GitHub -> Sync fork -> Update branch. Cloudflare then automatically deploys the new commit from the fork.
 
-Cloudflare will automatically build and deploy new commits pushed to main.
-Each user owns a separate Worker in their own Cloudflare account.
+Cloudflare settings:
+- Worker name: lossless-extension (must match wrangler.toml)
+- Production branch: main
+- Root directory: /
+- Build command: npm run build
+- Deploy command: npx wrangler deploy
 
-After the first deployment:
-1. Create a free Muzo Data account at https://data.kouzu.in/.
-2. Copy your Muzo API key (it starts with muzo_live_).
-3. In Cloudflare, open Workers & Pages and select your Worker.
-4. Open Settings -> Variables and Secrets.
-5. Add MUZO_API_KEY as a Secret, paste your key, and save/deploy.
-6. Open https://YOUR-WORKER-URL/health and confirm {"ok":true}.
-7. Add the base Worker URL to Echo Music as a custom extension server.
+After deployment:
+- Add a Cloudflare Secret named MUZO_API_KEY containing the Muzo key (starts with muzo_live_).
+- Browser player: open the base Worker URL.
+- Health check: append /health; expected response: {"ok":true}.
+- Echo Music custom server: use the base Worker URL only.
 
-Routes:
-- / : main Echo Music addon; searches Muzo, Kuwo, Kugou, NetEase, and JOOX
-- /manifest.json : main addon manifest
-- /health : Worker health check
-- /g, /m, /n, /s, /t : isolated provider test manifests
-- /g/web, /m/web, /n/web, /s/web, /t/web : browser test pages
-
-The main Echo Music setup uses the base Worker URL, not a letter route.
+Main service providers: Muzo, Kuwo, Kugou, NetEase, JOOX.
+Optional isolated browser test pages: /g/web, /m/web, /n/web, /s/web, /t/web.
