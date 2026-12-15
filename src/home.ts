@@ -48,7 +48,7 @@ main.searching .hero { padding-bottom: 6px; }
 /* ─── HERO ───────────────────────────────────── */
 .hero {
   width: 100%; max-width: 600px;
-  padding: 0 20px 16px;
+  padding: 32px 20px 16px;
   text-align: center;
 }
 .hero h1 {
@@ -325,7 +325,7 @@ footer {
   <!-- Hero -->
   <section class="hero">
     <h1>Your music,<br>without compromise.</h1>
-    <p class="hero-sub">Lossless FLAC audio streamed in real time — no storage, no sign-in, six providers racing for the best result.</p>
+    <p class="hero-sub">Search five music catalogs at once. Results come from Muzo, Kuwo, Kugou, NetEase, and JOOX; each track is streamed by the provider that found it.</p>
 
     <form id="searchForm" onsubmit="return doSearch();">
       <div class="search-bar">
