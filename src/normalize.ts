@@ -67,7 +67,7 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   tracks: T[],
 ): T[] {
   const normalizedQuery = normalizeSearchText(query);
-  if (!normalizedQuery || !/[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]/u.test(query))
+  if (!normalizedQuery || !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(query))
     return tracks;
 
   const matches = tracks.filter(track =>
@@ -83,7 +83,7 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
 }
 
 function normalizeSearchText(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[^\\p{L}\\p{N}]/gu, "");
+  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
 export function streamResponse(
