@@ -1,8 +1,16 @@
 # Lossless Extension
 
-> **Made for [Echo Music](https://github.com/EchoMusicApp/Echo-Music)** — a community-built lossless audio add-on for Echo Music.
+> **Made for [Echo Music](https://github.com/EchoMusicApp/Echo-Music)** — a community-built lossless audio extension.
 
-Search for music in Echo Music and let this add-on find playable lossless streams. The main address (`/`) searches **five providers at the same time**:
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UNIVERSAL-VLAD/lossless-extension)
+
+**Deploy your own copy with one click.** You will need a Cloudflare account, a GitHub account, and a free Muzo API key. Follow the short guide below.
+
+---
+
+## What is this?
+
+Lossless Extension adds lossless music sources to Echo Music. It searches **five providers at the same time**:
 
 - **Muzo**
 - **Kuwo**
@@ -10,68 +18,72 @@ Search for music in Echo Music and let this add-on find playable lossless stream
 - **NetEase**
 - **JOOX**
 
-If one provider is down, the others can still return results. Each result remembers which provider found it, so playback is sent back to the correct provider.
+When a provider has a playable FLAC stream, Echo Music can play it. If one provider is unavailable, the others can still return results.
 
-> **A quick note:** This project depends on other websites and services. They can change, become slow, or stop working. Lossless availability also depends on the track and provider. The add-on checks streams before presenting them as lossless, but it cannot guarantee that every song is available.
+This project does not host music files. It connects to third-party services, which can change or stop working.
 
----
+## Install it (no terminal needed)
 
-## What do I need?
+### Before you start
 
-To use the add-on, you need:
+You need:
+- [Echo Music](https://github.com/EchoMusicApp/Echo-Music) installed on your phone.
+- A free [Cloudflare account](https://dash.cloudflare.com/sign-up).
+- A GitHub account.
+- A free Muzo Data API key. You will get this in Step 3.
 
-1. **Echo Music** installed on your device.
-2. A deployed copy of this project. The easiest option is a Cloudflare Worker.
-3. A Muzo API key if you want to use all five providers on `/`.
+### 1. Deploy to Cloudflare
 
-You do not need to install anything on your phone besides Echo Music.
+Click the **Deploy to Cloudflare** button at the top of this page.
 
-## Set it up (Cloudflare)
+1. Sign in to Cloudflare when asked.
+2. Connect your GitHub account and allow Cloudflare to access it.
+3. Cloudflare will create a copy of this project in your GitHub account.
+4. Choose a name for your Worker, then continue with the deployment.
+5. Wait for Cloudflare to finish deploying it.
 
-These steps are for people who are new to Cloudflare.
+If Cloudflare asks for build settings, use:
 
-### 1. Create your Worker
+| Setting | Value |
+|---|---|
+| Build command | `npm run build` |
+| Deploy command | `npx wrangler deploy` |
+
+### 2. Get your free Muzo key
+
+Muzo is one of the five search providers. It needs an API key to work.
+
+1. Open the [Muzo Data website](https://data.kouzu.in/).
+2. Open the [API documentation](https://data.kouzu.in/docs) or choose **Get a free key** on the website.
+3. Create your free account and sign in.
+4. Open your account/API key area and copy your key. It starts with `muzo_live_`.
+
+Keep this key private. Do not post it in GitHub or share it with anyone.
+
+### 3. Add the Muzo key to your Worker
 
 1. Open the [Cloudflare Dashboard](https://dash.cloudflare.com/).
-2. Go to **Workers & Pages**.
-3. Choose **Create application** → **Worker**.
-4. Connect your GitHub account and select this repository, or deploy the project using your preferred Cloudflare workflow.
-5. Give the Worker a name and deploy it.
+2. Select **Workers & Pages**, then open the Worker you just deployed.
+3. Open **Settings** → **Variables and Secrets**.
+4. Choose **Add** and select **Secret**.
+5. Set the name to `MUZO_API_KEY`.
+6. Paste your Muzo key as the value and save it.
+7. If Cloudflare asks you to deploy the change, choose **Deploy**.
 
-### 2. Add the secrets
+That is the only key you need to configure. The other four providers do not need a key from you.
 
-Open your Worker, then go to **Settings → Variables and Secrets**.
+Muzo's free account has a daily request allowance. You can see your usage and remaining credits on the Muzo website.
 
-Add these values:
+### 4. Copy your Worker address
 
-| Name | Required? | What it does |
-|---|---|---|
-| `MUZO_API_KEY` | Needed for Muzo (one of the five root providers) | Enables Muzo search and its verified audio proxy. Without it, the other root providers can still be used. |
-| `QOBUZ_ID_SECRET` | Strongly recommended | A private random secret used to sign track IDs. Use your own value; do not share it. |
+1. In Cloudflare, open **Workers & Pages** and select your Worker.
+2. Find its public `workers.dev` address. It looks similar to:
 
-For `QOBUZ_ID_SECRET`, generate a random value with:
+   `https://your-worker-name.your-account.workers.dev`
 
-```bash
-openssl rand -hex 32
-```
+3. Open that address in your browser and add `/health` to the end.
 
-Save the value somewhere private. Do not put secrets in public source code or screenshots.
-
-### 3. Deploy
-
-After saving the secrets, deploy the Worker:
-
-```bash
-npm run deploy:worker
-```
-
-If you are deploying through the Cloudflare dashboard, use the dashboard's deploy option instead.
-
-### 4. Check that it works
-
-Open your Worker URL in a browser and visit:
-
-- `https://YOUR-WORKER-URL/health`
+For example: `https://your-worker-name.your-account.workers.dev/health`
 
 You should see:
 
@@ -79,115 +91,96 @@ You should see:
 {"ok":true}
 ```
 
-Replace `YOUR-WORKER-URL` with your actual Worker address.
+If you see that message, your Worker is online.
 
 ### 5. Add it to Echo Music
 
 1. Open **Echo Music**.
-2. Open **Settings**.
-3. Go to **Sources**.
-4. Choose **Add an Addon**.
-5. Give it a name, such as `Lossless`.
-6. Paste your Worker URL into the server URL field. Use the base URL — do not add `/search`, `/stream`, or `/manifest.json`.
-7. Save the addon.
+2. Tap your profile picture in the top-right corner.
+3. Open **Extensions**.
+4. Scroll to **Add new** and choose **Add Custom Server**.
+5. Enter a name, such as `Lossless`.
+6. Paste your Cloudflare Worker address into **Server URL**.
+7. Save the server and enable it if Echo Music asks.
 
-That is it. Search for a song in Echo Music and the add-on can provide matching lossless results when they are available.
+Use only the main Worker address. Do not add `/health`, `/search`, `/stream`, or a letter such as `/g`.
+
+**Done!** Search for a song in Echo Music. The extension will search its five providers and return available results.
 
 ---
 
-## Which sources does the main address use?
+## Which providers are included?
 
-The normal add-on address, `/`, searches these five providers in parallel:
+The main address (`/`) searches all five providers in parallel:
 
 | Provider | What it does |
 |---|---|
-| **Muzo** | Searches YouTube Music and checks whether a verified FLAC stream is available. |
-| **Kuwo** | Searches Kuwo and accepts streams only after checking the FLAC data. |
-| **Kugou** | Searches Kugou and verifies the returned FLAC stream before playback. |
-| **NetEase** | Searches the NetEase catalog and resolves streams through its configured Meting-compatible service. |
+| **Muzo** | Searches YouTube Music and checks the actual stream data before accepting a FLAC result. Requires your `MUZO_API_KEY`. |
+| **Kuwo** | Searches Kuwo and checks the returned audio before accepting it as FLAC. |
+| **Kugou** | Searches Kugou and verifies the returned audio before playback. |
+| **NetEase** | Searches NetEase and resolves streams through its configured service. |
 | **JOOX** | Searches JOOX and checks the stream data before playback. |
 
-The add-on does not simply trust a provider's quality label. Where supported, it checks the actual audio data before treating a stream as FLAC.
+The extension does not rely only on a provider's quality label. It checks the audio stream where supported. Not every song is available in lossless quality.
 
-## Other provider routes (not used by the main search)
+## Other providers (not included in the main search)
 
-The routes below are kept separate for testing or compatibility. **They are not part of the normal `/` search**, so their results will not appear in the main search.
+These providers have separate letter routes. They are **not searched by the main `/` address**.
 
-| Route | Provider | Why it is not included in `/` |
+| Route | Provider | Why it is not in the main search |
 |---|---|---|
-| `/a` | Qobuz-DL | Its resolver has returned upstream authorization errors, so it has not been reliable enough for the main search. |
-| `/b` | LastBabe | The upstream service has been unavailable, so it cannot be relied on for normal playback. |
-| `/c` | Monochrome | Playback has had intermittent buffering and upstream failures. It stays isolated while those issues are investigated. |
-| `/d` | Deezer | Previous testing did not provide reliable enough search and playback for the main source list. |
-| `/e` | Eljohnzc | Previous testing did not provide reliable enough search and playback for the main source list. |
-| `/f` | Instable | Previous testing did not provide reliable enough search and playback for the main source list. |
-| `/h` | ArcoD | It has had upstream and playback reliability problems, so it remains separate from the main search. |
-| `/i` | Soundfean | Its resolver has returned upstream authorization errors and is not dependable enough for the main search. |
-| `/j` | Audius | It focuses on original uploads rather than broad mainstream catalog coverage, so it is not a good fit for the main search. |
-| `/k` | Internet Archive | Its music catalog has not been useful enough for the type of everyday music search this add-on is designed for. |
-| `/l` | Jamendo | It has a more limited independent-music catalog and needs a separate Jamendo Client ID. It is kept optional rather than enabled for everyone. |
+| `/a` | Qobuz-DL | Its resolver has returned upstream authorization errors. |
+| `/b` | LastBabe | Its upstream service has been unavailable. |
+| `/c` | Monochrome | Playback has had intermittent buffering and upstream failures. |
+| `/d` | Deezer | Previous tests did not provide reliable enough search and playback. |
+| `/e` | Eljohnzc | Previous tests did not provide reliable enough search and playback. |
+| `/f` | Instable | Previous tests did not provide reliable enough search and playback. |
+| `/h` | ArcoD | It has had upstream and playback reliability problems. |
+| `/i` | Soundfean | Its resolver has returned upstream authorization errors. |
+| `/j` | Audius | Its catalog focuses on original uploads and is not suitable for broad everyday music searches. |
+| `/k` | Internet Archive | Its catalog has not been useful enough for the music searches this extension is designed for. |
+| `/l` | Jamendo | It has a smaller independent-music catalog and requires a separate Jamendo Client ID. |
 
-These routes may still work, but they are experimental or have known limitations. Keeping them separate prevents an unreliable provider from making the main search less predictable.
+These routes are kept separate so that experimental or unreliable providers do not affect the main search.
 
-### Extra test pages
+## Provider test pages
 
-Some providers used by the main search also have their own route for testing:
+The five providers used by the main search also have separate browser pages. These are useful for testing one provider at a time:
 
-| Route | Provider |
+| URL path | Provider |
 |---|---|
-| `/g` | NetEase |
-| `/m` | JOOX |
-| `/n` | Muzo |
-| `/s` | Kuwo |
-| `/t` | Kugou |
+| `/g/web` | NetEase |
+| `/m/web` | JOOX |
+| `/n/web` | Muzo |
+| `/s/web` | Kuwo |
+| `/t/web` | Kugou |
 
-These are separate provider endpoints. The normal Echo Music setup should use the base Worker URL, not one of these letter routes.
+You do not need these pages for normal Echo Music setup.
 
----
+## Troubleshooting
 
-## Useful URLs
+**The Worker page does not open**
+- Check that the Worker has finished deploying in Cloudflare.
+- Open the `/health` address to check whether it is online.
 
-| URL | Purpose |
-|---|---|
-| `/` | Main combined search page |
-| `/manifest.json` | Main Echo Music add-on manifest |
-| `/search?q=SONG` | Search the five main providers |
-| `/stream/TRACK_ID` | Resolve a track for playback |
-| `/health` | Check whether the Worker is running |
-| `/g/web`, `/m/web`, `/n/web`, `/s/web`, `/t/web` | Browser test pages for individual main providers |
+**Muzo results are missing**
+- Check that you added a Secret named exactly `MUZO_API_KEY`.
+- Make sure the key starts with `muzo_live_`.
+- Check your remaining Muzo credits on the Muzo website.
 
----
+**The other providers still return results, but Muzo does not**
+- This can happen if the Muzo key is missing, invalid, or out of daily credits. The other providers can continue working.
 
-## Run it on your computer
-
-If you want to work on the code instead of deploying it right away, install [Node.js 20 or newer](https://nodejs.org/).
-
-Open a terminal in the project folder and run:
-
-```bash
-npm install
-npm run dev
-```
-
-Run the tests and build with:
-
-```bash
-npm test
-npm run build
-```
-
-To run the Cloudflare Worker locally:
-
-```bash
-npm run dev:worker
-```
+**Echo Music does not find the extension**
+- Make sure you pasted the base Worker address, without `/health`, `/search`, or another path.
+- Check that the Worker is deployed and that `/health` returns `{"ok":true}`.
 
 ---
 
 ## Disclaimer
 
 - This is an unofficial, community-maintained project. It is not affiliated with or endorsed by music providers.
-- The add-on does not host a music library. It requests metadata and stream information from third-party services and passes playable streams to the client.
+- The extension does not host a music library. It requests metadata and stream information from third-party services.
 - Third-party services can change or stop working at any time. Maintenance is provided on a best-effort basis.
 - You are responsible for how you deploy and use this software, including compliance with applicable laws and third-party terms of service.
 - Provider names and trademarks belong to their respective owners.
