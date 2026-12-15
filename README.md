@@ -2,9 +2,6 @@
 
 > **Made for [Echo Music](https://github.com/EchoMusicApp/Echo-Music).** A community-built music search and playback extension.
 
-[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UNIVERSAL-VLAD/lossless-extension)
-[![Open Cloudflare](https://img.shields.io/badge/Open%20Cloudflare-F38020?logo=cloudflare&logoColor=white)](https://dash.cloudflare.com/?to=/:account/workers-and-pages)
-
 **You do not need to download the ZIP, install a program, or use a terminal.** Follow the buttons and screenshots/labels described below.
 
 ## What does this do?
@@ -52,10 +49,18 @@ The updater uses the repository's built-in `GITHUB_TOKEN`, limited to writing co
 
 ---
 
-# Part 1 — Let Cloudflare create your copy
+# Part 1 — Start your Cloudflare deployment
 
-1. Press the **Deploy to Cloudflare** button at the top of this page. Alternatively, open Cloudflare → **Workers & Pages** → **Create application**.
-2. If you are using the screen shown in Cloudflare's dashboard, choose **Clone a public repository via Git URL**.
+To start the automatic setup, use the button below.
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UNIVERSAL-VLAD/lossless-extension)
+
+If you prefer to open the Cloudflare dashboard first, use this link:
+
+[![Open Cloudflare Dashboard](https://img.shields.io/badge/Open%20Cloudflare%20Dashboard-F38020?logo=cloudflare&logoColor=white)](https://dash.cloudflare.com/?to=/:account/workers-and-pages)
+
+1. In Cloudflare, open **Workers & Pages** → **Create application** if the deployment flow has not already opened.
+2. Choose **Clone a public repository via Git URL**.
 3. Paste this exact address into **Git repository URL**:
 
    `https://github.com/UNIVERSAL-VLAD/lossless-extension`
@@ -75,37 +80,31 @@ You do **not** need to manually fork the repository or select the original repos
 
 A **Worker** is the small online server that runs the extension. It will belong to your Cloudflare account.
 
-## Step 1: Open Cloudflare
+## Step 1: Finish connecting the public repository
 
-1. Press the **Open Cloudflare** button at the top of this page.
-2. If Cloudflare asks you to sign in, enter your email and password.
-3. If you do not have an account, press **Sign up** and follow the account creation steps.
-4. If Cloudflare asks you to verify your email, open the email from Cloudflare and press its verification link.
-5. Return to the Cloudflare dashboard.
+If you started with the **Deploy to Cloudflare** button, Cloudflare should already be showing the repository setup flow.
 
-## Step 2: Start creating the Worker
+1. Choose **Clone a public repository via Git URL** if you have not selected it yet.
+2. In **Git repository URL**, enter:
 
-1. In the left-hand menu, find **Workers & Pages** and click it.
-2. On the Workers & Pages page, click **Create application**.
-3. Choose **GitHub** or **Connect to Git** (the wording can vary slightly).
-4. If a GitHub authorization page appears, check that it says **Cloudflare Workers & Pages**.
-5. Click **Authorize** or **Install & Authorize**.
-6. If GitHub asks which repositories Cloudflare can access, choose **Only select repositories** if that option is available.
-7. Select your fork: `YOUR-USERNAME/lossless-extension`. Do not select another person's repository.
-8. Click **Install**, **Save**, or **Connect** to finish giving Cloudflare access.
-9. Return to Cloudflare. If the repository list is empty, look for **Add account** or **Add GitHub account**, select your GitHub account, and repeat the authorization.
+   `https://github.com/UNIVERSAL-VLAD/lossless-extension`
 
-## Step 3: Select your project
+3. Press **Next** and follow Cloudflare's prompts.
+4. If asked, sign in to GitHub and authorize Cloudflare to create and connect a repository in your account.
+5. Wait for Cloudflare to finish cloning the project.
 
-1. In Cloudflare's repository list, click `lossless-extension` under your GitHub username.
-2. If Cloudflare asks you to choose a branch, select **main**.
-3. If Cloudflare asks for a project or Worker name, enter exactly:
+Do not look for the original repository in the normal GitHub repository picker. This flow uses the public Git URL instead.
+
+## Step 2: Configure your Worker
+
+1. If Cloudflare asks you to choose a branch, select **main**.
+2. If Cloudflare asks for a project or Worker name, enter exactly:
 
    `lossless-extension`
 
    This name is important. Do not add spaces or change the spelling.
 
-## Step 4: Enter the build settings
+## Step 3: Enter the build settings
 
 Cloudflare may show a page called **Build settings**, **Configure your project**, or similar.
 
