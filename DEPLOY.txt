@@ -1,16 +1,22 @@
-Cloudflare Workers (recommended)
-- Worker entry point: src/worker.ts
-- Deploy with: npm ci && npm run deploy:worker
-- Configure QOBUZ_ID_SECRET as a Worker secret.
-- Optional: set MONOCHROME_BASE_URL and NETEASE_METING_BASE_URL.
+Cloudflare Workers deployment
+
+Recommended: use the Deploy to Cloudflare button in README.md.
+No terminal commands or Qobuz-specific secrets are required.
+
+After Cloudflare creates and deploys your Worker:
+1. Create a free Muzo Data account at https://data.kouzu.in/.
+2. Copy your Muzo API key (it starts with muzo_live_).
+3. In Cloudflare, open Workers & Pages and select your new Worker.
+4. Open Settings -> Variables and Secrets.
+5. Add MUZO_API_KEY as a Secret, paste your key, and save/deploy.
+6. Open https://YOUR-WORKER-URL/health and confirm {"ok":true}.
+7. Add the base Worker URL to Echo Music as a custom extension server.
 
 Routes:
-- / : main Echo Music addon (Monochrome)
+- / : main Echo Music addon; searches Muzo, Kuwo, Kugou, NetEase, and JOOX
 - /manifest.json : main addon manifest
-- /g or /g/ : isolated NetEase test manifest
-- /g/manifest.json : NetEase manifest
-- /g/search?q=... : NetEase search
-- /g/stream/<id> : NetEase stream resolution
-- /health : health check
+- /health : Worker health check
+- /g, /m, /n, /s, /t : isolated provider test manifests
+- /g/web, /m/web, /n/web, /s/web, /t/web : browser test pages
 
-For the legacy Node/Vercel entry point, run npm ci && npm run build before starting dist/server.js.
+The main Echo Music setup uses the base Worker URL, not a letter route.
