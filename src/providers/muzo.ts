@@ -4,8 +4,11 @@ const ROOT = 'https://data.kouzu.in/api/v1';
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
+type LosslessLookup = { format?: unknown; url?: unknown; urls?: unknown };
 
 export class MuzoProvider implements QobuzProvider {
+  private readonly resolvedFlac = new Map<string, { url: string; expiresAt: number }>();
+
   constructor(private readonly apiKey?: string) {}
 
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
@@ -48,35 +51,36 @@ export class MuzoProvider implements QobuzProvider {
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     const id = this.id(trackId);
     if (!id) return null;
-    // The byte-range probe below is the final FLAC availability check; it avoids a second paid lookup.
-    const response = await this.fetchPlay(id, 'GET', 'bytes=0-3', AbortSignal.timeout(12000));
-    if (!response.ok && response.status !== 206) { await response.body?.cancel(); return null; }
-    const reader = response.body?.getReader();
-    if (!reader) return null;
-    const bytes: number[] = [];
-    try {
-      while (bytes.length < 4) {
-        const part = await reader.read();
-        if (part.done) break;
-        for (const byte of part.value) { bytes.push(byte); if (bytes.length === 4) break; }
-      }
-    } finally { await reader.cancel().catch(() => undefined); }
-    if (bytes.length !== 4 || !FLAC.every((b, i) => bytes[i] === b)) return null;
-    return { url: this.playUrl(id).toString(), format: 'flac', codec: 'flac', container: 'flac',
+    const url = await this.resolveLosslessUrl(id);
+    if (!url) return null;
+    return { url, format: 'flac', codec: 'flac', container: 'flac',
       quality: 'LOSSLESS', manifest: 'none', encrypted: false };
   }
 
   async fetchAudio(trackId: string, request: Request): Promise<Response> {
     const id = this.id(trackId);
     if (!id) return new Response('Not found', { status: 404 });
-    const range = request.headers.get('Range') ?? undefined;
-    const upstream = await this.fetchPlay(id, request.method, range);
+
+    // Reuse the validated FLAC CDN URL for several hours. If this isolate has
+    // no cached lookup, resolve and byte-check FLAC before forwarding playback.
+    const url = await this.resolveLosslessUrl(id);
+    if (!url) return Response.json({ error: 'Muzo FLAC rendition unavailable' }, { status: 502 });
+
+    const upstream = await this.fetchCdn(url, request.method, request.headers.get('Range') ?? undefined);
     if (!upstream.ok && upstream.status !== 206) {
       await upstream.body?.cancel();
       return Response.json({ error: 'Muzo FLAC stream unavailable', upstreamStatus: upstream.status }, { status: 502 });
     }
+
+    const contentType = upstream.headers.get('Content-Type');
+    if (contentType && !contentType.toLowerCase().startsWith('audio/flac') &&
+        !contentType.toLowerCase().includes('application/octet-stream')) {
+      await upstream.body?.cancel();
+      return Response.json({ error: 'Muzo returned a non-FLAC audio format', contentType }, { status: 502 });
+    }
+
     const responseHeaders = new Headers({
-      'Content-Type': upstream.headers.get('Content-Type')?.startsWith('audio/') ? upstream.headers.get('Content-Type')! : 'audio/flac',
+      'Content-Type': 'audio/flac',
       'Accept-Ranges': upstream.headers.get('Accept-Ranges') ?? (upstream.status === 206 ? 'bytes' : 'none'),
       'Access-Control-Allow-Origin': '*', 'Access-Control-Expose-Headers': 'Accept-Ranges, Content-Length, Content-Range',
       'Content-Disposition': 'inline', 'Cache-Control': 'private, no-store', 'X-Content-Type-Options': 'nosniff',
@@ -87,40 +91,80 @@ export class MuzoProvider implements QobuzProvider {
     return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
   }
 
-  /**
-   * Muzo's browser helper may redirect to a separate CDN host. Fetch follows
-   * redirects automatically, but cross-origin redirects can drop credentials.
-   * Follow them explicitly and re-authenticate each trusted HTTPS CDN hop.
-   */
-  private async fetchPlay(id: string, method: string, range?: string, signal?: AbortSignal): Promise<Response> {
-    const key = this.key();
-    let url = this.playUrl(id);
-    for (let hop = 0; hop <= 4; hop++) {
-      const headers = new Headers({ 'Accept-Encoding': 'identity' });
-      if (url.origin === new URL(ROOT).origin) {
-        headers.set('X-API-Key', key);
-      } else {
-        headers.set('Authorization', 'Bearer ' + key);
+  private async resolveLosslessUrl(id: string): Promise<string | null> {
+    const cached = this.resolvedFlac.get(id);
+    if (cached && cached.expiresAt > Date.now()) return cached.url;
+    if (cached) this.resolvedFlac.delete(id);
+
+    const endpoint = new URL(ROOT + '/stream/lossless');
+    endpoint.searchParams.set('id', id);
+    const response = await fetch(endpoint, {
+      headers: { 'X-API-Key': this.key(), accept: 'application/json' },
+      signal: AbortSignal.timeout(12000),
+    });
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
+
+    const body = await response.json() as LosslessLookup;
+    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return null;
+    const candidates = [
+      ...(Array.isArray(body.urls) ? body.urls : []),
+      body.url,
+    ].filter((value): value is string => typeof value === 'string');
+    const seen = new Set<string>();
+
+    for (const candidate of candidates) {
+      let url: URL;
+      try { url = new URL(candidate); } catch { continue; }
+      if (!isSafeCdnUrl(url) || seen.has(url.toString())) continue;
+      seen.add(url.toString());
+      if (await this.probeFlac(url)) {
+        const value = url.toString();
+        this.resolvedFlac.set(id, { url: value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+        return value;
       }
+    }
+    return null;
+  }
+
+  private async probeFlac(url: URL): Promise<boolean> {
+    const response = await this.fetchCdn(url.toString(), 'GET', 'bytes=0-3', AbortSignal.timeout(12000));
+    if (!response.ok && response.status !== 206) {
+      await response.body?.cancel();
+      return false;
+    }
+    const reader = response.body?.getReader();
+    if (!reader) return false;
+    const bytes: number[] = [];
+    try {
+      while (bytes.length < 4) {
+        const part = await reader.read();
+        if (part.done) break;
+        for (const byte of part.value) { bytes.push(byte); if (bytes.length === 4) break; }
+      }
+    } finally { await reader.cancel().catch(() => undefined); }
+    return bytes.length === 4 && FLAC.every((byte, index) => bytes[index] === byte);
+  }
+
+  private async fetchCdn(value: string, method: string, range?: string, signal?: AbortSignal): Promise<Response> {
+    const key = this.key();
+    let url = new URL(value);
+    for (let hop = 0; hop <= 4; hop++) {
+      if (!isSafeCdnUrl(url)) throw new Error('MUZO_STREAM_REDIRECT_UNSAFE');
+      const headers = new Headers({ 'Authorization': 'Bearer ' + key, 'Accept-Encoding': 'identity' });
       if (range) headers.set('Range', range);
       const response = await fetch(url, { method, headers, redirect: 'manual', signal });
       if (![301, 302, 303, 307, 308].includes(response.status)) return response;
-
       const location = response.headers.get('Location');
       await response.body?.cancel();
       if (!location || hop === 4) throw new Error('MUZO_STREAM_REDIRECT_INVALID');
-      const next = new URL(location, url);
-      if (!isSafeCdnUrl(next)) throw new Error('MUZO_STREAM_REDIRECT_UNSAFE');
-      url = next;
+      url = new URL(location, url);
     }
     throw new Error('MUZO_STREAM_TOO_MANY_REDIRECTS');
   }
 
-  private playUrl(id: string): URL {
-    const url = new URL(ROOT + '/stream/play');
-    url.searchParams.set('id', id); url.searchParams.set('format', 'flac');
-    return url;
-  }
   private id(trackId: string): string | undefined {
     const id = trackId.startsWith('muzo:') ? trackId.slice(5) : '';
     return /^[A-Za-z0-9_-]{11}$/.test(id) ? id : undefined;
