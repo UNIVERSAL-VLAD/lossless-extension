@@ -194,6 +194,6 @@ npm run dev:worker
 
 ## Credits and license
 
-This project builds on provider implementations and ideas from the open-source community. See the source files and their respective licenses for details.
+The original source files and provider implementations are credited to **Silly Kat**. This project also includes community contributions and additional provider integrations. See the source files and their respective licenses for details.
 
 Licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE).
