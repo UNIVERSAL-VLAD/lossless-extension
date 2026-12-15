@@ -79,3 +79,30 @@ test('Muzo proxy rejects insecure redirect targets', async () => {
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test('Muzo search drops video rows even when the API labels them as songs', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = (async () => new Response(JSON.stringify({
+    topResult: {
+      type: 'song', videoId: 'abcdefghijk', title: 'Black and Yellow',
+      subtitle: 'Video',
+    },
+    sections: [{
+      items: [
+        { type: 'song', videoId: 'lmnopqrstuv', title: 'Black and Yellow', subtitle: 'Video • 3:37' },
+        { type: 'song', videoId: 'zyxwvutsrqp', title: 'Black and Yellow', artists: [{ name: 'Wiz Khalifa' }] },
+      ],
+    }],
+  }), { status: 200, headers: { 'Content-Type': 'application/json' } })) as typeof fetch;
+
+  try {
+    const provider = new MuzoProvider('test-key');
+    const tracks = await provider.search('Black and Yellow', 'LOSSLESS', 'auto');
+    assert.equal(tracks.length, 1);
+    assert.equal(tracks[0].title, 'Black and Yellow');
+    assert.equal(tracks[0].artist, 'Wiz Khalifa');
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
