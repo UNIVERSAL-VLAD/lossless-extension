@@ -2,8 +2,8 @@
 
 > **Made for [Echo Music](https://github.com/EchoMusicApp/Echo-Music).** A community-built music search and playback extension.
 
-[![Step 1 - Fork on GitHub](https://img.shields.io/badge/1-Fork%20on%20GitHub-181717?logo=github&logoColor=white)](https://github.com/UNIVERSAL-VLAD/lossless-extension/fork)
-[![Step 2 - Open Cloudflare](https://img.shields.io/badge/2-Open%20Cloudflare-F38020?logo=cloudflare&logoColor=white)](https://dash.cloudflare.com/?to=/:account/workers-and-pages)
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/UNIVERSAL-VLAD/lossless-extension)
+[![Open Cloudflare](https://img.shields.io/badge/Open%20Cloudflare-F38020?logo=cloudflare&logoColor=white)](https://dash.cloudflare.com/?to=/:account/workers-and-pages)
 
 **You do not need to download the ZIP, install a program, or use a terminal.** Follow the buttons and screenshots/labels described below.
 
@@ -40,31 +40,38 @@ You need:
 - Echo Music only if you also want to use the extension inside Echo Music.
 - A free Muzo API key. The instructions below show exactly how to get it.
 
-**Important: why do I have to make a fork?**
+**How does deployment work?**
 
-Cloudflare only lets you connect repositories that your GitHub account (or an organization you manage) is allowed to give Cloudflare access to. The original repository belongs to the project owner, so a new user cannot directly connect it to their own Cloudflare account just because it is public.
+Cloudflare's public-repository deployment flow copies this project into a GitHub repository under your own account, then connects your personal Worker to that copy. You do not need access to the project owner's GitHub account, and the project owner does not host your Worker.
 
-That means the personal-Worker setup below uses a GitHub fork. Cloudflare deploys from your fork. When you want the newest project version, use GitHub's **Sync fork** button; Cloudflare then automatically deploys the update from your fork.
+This copy includes an updater powered by GitHub Actions. It checks this original repository every 6 hours, merges new commits into your copy, and pushes the result to its `main` branch. Cloudflare automatically deploys when it receives that push. You can also run the updater manually from the **Actions** tab.
 
-If you do not want to manage a fork, you can use a shared Worker address if the project owner provides one. A shared Worker is maintained by its owner; it is not a separate Worker in your Cloudflare account.
+Your Muzo API key stays in your own Cloudflare account as a Secret. It is not stored in GitHub and is not shared with the project owner.
+
+The updater uses the repository's built-in `GITHUB_TOKEN`, limited to writing contents in your own copied repository. It does not need your GitHub password, a personal access token, or any secret from the project owner.
 
 ---
 
-# Part 1 — Make your own copy on GitHub
+# Part 1 — Let Cloudflare create your copy
 
-This is called a **fork**. It is just a copy of the project in your GitHub account. You do not need to understand or edit the code.
+1. Press the **Deploy to Cloudflare** button at the top of this page. Alternatively, open Cloudflare → **Workers & Pages** → **Create application**.
+2. If you are using the screen shown in Cloudflare's dashboard, choose **Clone a public repository via Git URL**.
+3. Paste this exact address into **Git repository URL**:
 
-1. Press the **Fork on GitHub** button at the top of this page.
-2. GitHub opens a page titled **Create a new fork**.
-3. Find the box named **Owner**. Leave your own GitHub account selected.
-4. Find **Repository name**. Leave the suggested name as `lossless-extension`.
-5. If you see a checkbox named **Copy the main branch only**, leave it checked. The project only needs the `main` branch for deployment.
-6. Press the green **Create fork** button.
-7. Wait until GitHub opens your new repository. Check that the address looks like `github.com/YOUR-USERNAME/lossless-extension`.
+   `https://github.com/UNIVERSAL-VLAD/lossless-extension`
 
-You now have your own copy. Keep this GitHub page open; you will need it in the next part.
+4. Press **Next** and follow Cloudflare's prompts.
+5. Sign in to GitHub if asked. Authorize Cloudflare to create a repository in your own GitHub account.
+6. Cloudflare clones the public project into your account. Keep the generated repository name unless you have a reason to change it.
+7. Continue to the Worker configuration.
 
-# Part 2 — Create your Worker on Cloudflare
+You should end up with two separate things:
+- A copy of `lossless-extension` in your own GitHub account.
+- A Worker in your own Cloudflare account, connected to that copy.
+
+You do **not** need to manually fork the repository or select the original repository from the GitHub repository picker.
+
+# Part 2 — Configure your Worker
 
 A **Worker** is the small online server that runs the extension. It will belong to your Cloudflare account.
 
@@ -193,22 +200,27 @@ A working server responds with:
 
 ---
 
-# How to get future updates
+# How automatic updates work
 
-Your Worker watches the `main` branch of **your fork**. It does not automatically copy changes from the original project.
+The copied repository contains a GitHub Actions workflow named **Sync upstream updates**.
 
-When you want the newest version:
+- It checks the original project's `main` branch every 6 hours.
+- If new commits exist, it merges them into your copy's `main` branch and pushes the update.
+- Cloudflare sees that push and automatically builds and deploys the updated Worker.
+- It does not overwrite your Cloudflare Secrets, including `MUZO_API_KEY`; those are stored in Cloudflare, not in Git.
 
-1. Open your fork on GitHub: `https://github.com/YOUR-USERNAME/lossless-extension`.
-2. Make sure you are on the **main** branch.
-3. Look above the file list for **Sync fork**.
-4. Click **Sync fork**.
-5. Click **Update branch**.
-6. Wait for GitHub to finish updating your fork.
-7. Cloudflare detects the new commit on your fork's `main` branch and starts a deployment automatically.
-8. In Cloudflare, open **Workers & Pages** → **lossless-extension** → **Deployments** to see whether the new deployment succeeded.
+## Run an update immediately
 
-If GitHub says your fork has conflicts and cannot be updated automatically, stop there. Do not delete files or choose **Force update** without understanding the changes.
+1. Open your copied repository on GitHub.
+2. Select the **Actions** tab.
+3. In the left sidebar, choose **Sync upstream updates**.
+4. Press **Run workflow**.
+5. Keep the branch set to `main`, then confirm **Run workflow**.
+6. After it finishes, open Cloudflare → **Workers & Pages** → your Worker → **Deployments** to check the new deployment.
+
+If the Actions tab says workflows are disabled, enable GitHub Actions for this repository first. The updater only needs the repository's standard `GITHUB_TOKEN` with **Contents: read and write** permission; it does not ask for your password or a personal access token.
+
+The updater keeps your copy's version when the same lines conflict (for example, if Cloudflare customized your Worker name). If a merge still cannot be completed, the workflow fails without pushing a partial update.
 
 ---
 
