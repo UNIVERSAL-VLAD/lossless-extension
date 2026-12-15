@@ -23,13 +23,17 @@ export class MuzoProvider implements QobuzProvider {
     const seen = new Set<string>();
     return rows.flatMap(row => {
       const subtitle = stringValue(row.subtitle);
-      if (isVideoResult(row, subtitle)) return [];
       const id = stringValue(row.videoId) ?? stringValue(row.id);
       const title = stringValue(row.title);
+      const artists = Array.isArray(row.artists) ? row.artists : row.artist;
+      const suppliedArtist = artistNames(artists);
+      // Search responses can label a video as a song and put the generic
+      // "Video" label in subtitle/artist instead of a real performer.
+      if (isVideoResult(row, subtitle, suppliedArtist)) return [];
       if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
       seen.add(id);
-      const artists = Array.isArray(row.artists) ? row.artists : row.artist;
-      const artist = artistNames(artists) ?? subtitle?.replace(/^Song\s*[•·]\s*/i, '').split(/[•·]/)[0]?.trim();
+      const subtitleArtist = subtitle?.replace(/^Song\s*[•·]\s*/i, '').split(/[•·]/)[0]?.trim();
+      const artist = suppliedArtist ?? (isGenericArtistLabel(subtitleArtist) ? undefined : subtitleArtist);
       const duration = Number(row.durationSeconds);
       const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
       const artworkURL = thumbs.filter(isRecord).map(x => stringValue(x.url)).find((x): x is string => !!x && safeHttps(x));
@@ -133,12 +137,18 @@ export class MuzoProvider implements QobuzProvider {
   }
 }
 
-function isVideoResult(row: Row, subtitle?: string): boolean {
+function isVideoResult(row: Row, subtitle?: string, artist?: string): boolean {
   const labels = [row.type, row.resultType, row.itemType, row.category]
     .filter((value): value is string => typeof value === 'string')
     .map(value => value.trim().toLowerCase());
   return labels.some(value => value === 'video' || value.includes('video')) ||
-    subtitle?.trim().toLowerCase() === 'video';
+    isGenericArtistLabel(subtitle) || isGenericArtistLabel(artist);
+}
+
+function isGenericArtistLabel(value?: string): boolean {
+  if (!value) return false;
+  const normalized = value.trim().toLowerCase().replace(/\s*[•·|].*$/, '').trim();
+  return /^(video|music video|official video|song|album|artist|music)$/i.test(normalized);
 }
 
 function artistNames(value: unknown): string | undefined {
