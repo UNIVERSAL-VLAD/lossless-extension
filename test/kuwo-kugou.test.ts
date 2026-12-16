@@ -45,7 +45,7 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     const provider = new KuwoProvider();
     const tracks = await provider.search('Aurora Demo Artist', 'LOSSLESS', 'auto');
     assert.equal(tracks.length, 1);
-    assert.equal(tracks[0].upstreamId, 'kuwo:12345:180');
+    assert.equal(tracks[0].upstreamId, 'kuwo:12345:99999:180');
     assert.equal(tracks[0].title, 'Lights (Remix)');
     assert.equal(tracks[0].artist, 'The Weeknd, Guest Artist, Third Artist');
     assert.equal(tracks[0].album, 'After Hours');
@@ -55,6 +55,41 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
     assert.equal(stream?.sampleRate, 96000);
     assert.equal(stream?.bitDepth, 24);
     assert.equal(calls.some(url => url.includes('source=kw')), true);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Kuwo JSON mirrors receive MUSICRID while the LX resolver receives DC_TARGETID', async () => {
+  const originalFetch = globalThis.fetch;
+  const header = flacHeader(44100, 16, 180);
+  const calls: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL) => {
+    const url = String(input); calls.push(url);
+    if (url.includes('search.kuwo.cn/r.s')) {
+      return json({ abslist: [{
+        DC_TARGETID: 'dc-12345', MUSICRID: 'MUSIC_99999', SONGNAME: 'Playback',
+        ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'ALFLAC',
+      }] });
+    }
+    if (url.includes('yy.kxwa.top/lx/api')) {
+      assert.equal(new URL(url).searchParams.get('songmid'), 'dc-12345');
+      return new Response(null, { status: 503 });
+    }
+    if (url.includes('musicapi.haitangw.net')) {
+      assert.equal(new URL(url).searchParams.get('id'), '99999');
+      return json({ code: 200, data: { url: 'https://kwcdn.kuwo.cn/audio/playback.flac' } });
+    }
+    if (url.includes('kwcdn.kuwo.cn/audio/playback.flac')) {
+      return new Response(header, { status: 206, headers: { 'content-range': 'bytes 0-41/30000000' } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const provider = new KuwoProvider();
+    const [track] = await provider.search('Playback', 'LOSSLESS', 'auto');
+    assert.equal(track.upstreamId, 'kuwo:dc-12345:99999:180');
+    const stream = await provider.getStream(track.upstreamId, 'LOSSLESS', 'auto');
+    assert.equal(stream?.codec, 'flac');
+    assert.equal(calls.some(url => url.includes('id=99999')), true);
   } finally { globalThis.fetch = originalFetch; }
 });
 
