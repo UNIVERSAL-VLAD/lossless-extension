@@ -130,7 +130,27 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       try {
-        const tracks = filterRelevantSearchResults(query, await provider.search(query, quality, atmos)).flatMap(track => {
+        const candidates = filterRelevantSearchResults(query, await provider.search(query, quality, atmos));
+        // Kuwo's catalog FORMATS/MINFO fields only advertise a lossless
+        // edition; they do not prove that a FLAC stream can currently be
+        // resolved. Verify the actual resolver before exposing the result as
+        // LOSSLESS to Echo or the web UI. The provider's getStream performs a
+        // FLAC STREAMINFO probe, so lossy/expired resolver URLs are rejected.
+        const verifiedCandidates = quality === "LOSSLESS"
+          ? await Promise.all(candidates.map(async track => {
+              const isKuwo = provider instanceof KuwoProvider ||
+                (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(track.upstreamId));
+              if (!isKuwo) return track;
+              try {
+                const stream = await provider.getStream(track.upstreamId, "LOSSLESS", atmos);
+                return stream?.codec?.toLowerCase() === "flac" && stream.format?.toLowerCase() === "flac"
+                  ? { ...track, format: "FLAC", audioQuality: "LOSSLESS" }
+                  : null;
+              } catch { return null; }
+            }))
+          : candidates;
+        const tracks = verifiedCandidates.flatMap(track => {
+          if (!track) return [];
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
