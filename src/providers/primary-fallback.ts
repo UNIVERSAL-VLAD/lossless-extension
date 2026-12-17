@@ -14,7 +14,10 @@ export type TrackPayload = {
   artist?: string;
   duration?: number;
   isrc?: string;
+  fallbacks?: Array<Omit<TrackPayload, 'fallbacks'>>;
 };
+
+type ProviderCandidate = { source: TrackPayload['source']; track: QobuzTrack };
 
 /**
  * Root search index aggregates results from Muzo, Kuwo, Kugou, NetEase, and JOOX.
@@ -37,49 +40,51 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    // Query every enabled root catalog. Each provider is isolated so one
-    // upstream outage cannot hide valid results from the remaining indexes.
     const results = await Promise.all([
-      this.muzo.search(query, quality, atmos)
-        .then(tracks => tracks.map(track => this.wrapTrack(track, 'muzo')))
-        .catch((): QobuzTrack[] => []),
-      this.kuwo.search(query, quality, atmos)
-        .then(tracks => tracks.map(track => this.wrapTrack(track, 'kuwo')))
-        .catch((): QobuzTrack[] => []),
-      this.kugou.search(query, quality, atmos)
-        .then(tracks => tracks.map(track => this.wrapTrack(track, 'kugou')))
-        .catch((): QobuzTrack[] => []),
-      this.netease.search(query, quality, atmos)
-        .then(tracks => tracks.map(track => this.wrapTrack(track, 'netease')))
-        .catch((): QobuzTrack[] => []),
-      this.joox.search(query, quality, atmos)
-        .then(tracks => tracks.map(track => this.wrapTrack(track, 'joox')))
-        .catch((): QobuzTrack[] => []),
+      this.muzo.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'muzo' as const }))).catch((): ProviderCandidate[] => []),
+      this.kuwo.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'kuwo' as const }))).catch((): ProviderCandidate[] => []),
+      this.kugou.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'kugou' as const }))).catch((): ProviderCandidate[] => []),
+      this.netease.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'netease' as const }))).catch((): ProviderCandidate[] => []),
+      this.joox.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'joox' as const }))).catch((): ProviderCandidate[] => []),
     ]);
 
-    // Promise.all preserves the declared provider order while requests run
-    // concurrently. Keep cross-provider duplicates: each entry has its own
-    // signed source ID and independently resolvable stream.
-    return results.flat();
+    // Preserve source ranking, but attach only verified same-recording alternatives.
+    const candidates = results.flat();
+    return candidates.map(candidate => {
+      const fallbacks = candidates
+        .filter(other => other.source !== candidate.source && sameRecording(candidate.track, other.track))
+        .map(other => this.toPayload(other.track, other.source))
+        .slice(0, 4);
+      return this.wrapTrack(candidate.track, candidate.source, fallbacks);
+    });
   }
 
   async getStream(trackId: string, quality: Quality, atmos: string): Promise<QobuzStream | null> {
+    return (await this.getStreamWithFallback(trackId, quality, atmos))?.stream ?? null;
+  }
+
+  async getStreamWithFallback(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
-
-    // Resolve the stream only from the provider that supplied the result.
-    // Keeping the source stable is essential because the audio proxy must
-    // use the matching provider credentials and upstream track ID.
-    try {
-      if (payload.source === 'muzo') return await this.muzo.getStream(payload.id, quality, atmos);
-      if (payload.source === 'kuwo') return await this.kuwo.getStream(payload.id, quality, atmos);
-      if (payload.source === 'kugou') return await this.kugou.getStream(payload.id, quality, atmos);
-      if (payload.source === 'netease') return await this.netease.getStream(payload.id, quality, atmos);
-      return await this.joox.getStream(payload.id, quality, atmos);
-    } catch {
-      return null;
+    for (const candidate of [payload, ...(payload.fallbacks ?? [])]) {
+      try {
+        const stream = await this.providerStream(candidate, quality, atmos);
+        if (stream) return { stream, upstreamId: this.encodePayload(candidate) };
+      } catch {
+        // Continue after a source-specific 404, timeout, or malformed response.
+      }
     }
+    return null;
   }
+
+  private providerStream(payload: Omit<TrackPayload, 'fallbacks'>, quality: Quality, atmos: string): Promise<QobuzStream | null> {
+    if (payload.source === 'muzo') return this.muzo.getStream(payload.id, quality, atmos);
+    if (payload.source === 'kuwo') return this.kuwo.getStream(payload.id, quality, atmos);
+    if (payload.source === 'kugou') return this.kugou.getStream(payload.id, quality, atmos);
+    if (payload.source === 'netease') return this.netease.getStream(payload.id, quality, atmos);
+    return this.joox.getStream(payload.id, quality, atmos);
+  }
+
 
   isMuzoTrack(trackId: string): boolean {
     return this.decodeTrack(trackId)?.source === 'muzo';
@@ -99,35 +104,56 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return this.muzo.fetchAudio(payload.id, request);
   }
 
-  private wrapTrack(track: QobuzTrack, source: TrackPayload['source']): QobuzTrack {
-    const payload: TrackPayload = {
-      source,
-      id: track.upstreamId,
-      title: track.title,
-      artist: track.artist,
-      duration: track.duration,
-      isrc: track.isrc,
-    };
-    return {
-      ...track,
-      upstreamId: 'primary1_' + Buffer.from(JSON.stringify(payload)).toString('base64url'),
-    };
+  private toPayload(track: QobuzTrack, source: TrackPayload['source']): Omit<TrackPayload, 'fallbacks'> {
+    return { source, id: track.upstreamId, title: track.title, artist: track.artist, duration: track.duration, isrc: track.isrc };
+  }
+
+  private encodePayload(payload: Omit<TrackPayload, 'fallbacks'>): string {
+    return 'primary1_' + Buffer.from(JSON.stringify(payload)).toString('base64url');
+  }
+
+  private wrapTrack(track: QobuzTrack, source: TrackPayload['source'], fallbacks: Array<Omit<TrackPayload, 'fallbacks'>>): QobuzTrack {
+    const payload: TrackPayload = { ...this.toPayload(track, source), fallbacks };
+    return { ...track, upstreamId: this.encodePayload(payload) };
   }
 
   private decodeTrack(value: string): TrackPayload | null {
     if (!value.startsWith('primary1_')) return null;
     try {
-      const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, unknown>;
-      if ((parsed.source !== 'muzo' && parsed.source !== 'kuwo' && parsed.source !== 'kugou' && parsed.source !== 'netease' && parsed.source !== 'joox') ||
-          typeof parsed.id !== 'string' || !parsed.id ||
-          typeof parsed.title !== 'string' || !parsed.title ||
-          (parsed.artist !== undefined && typeof parsed.artist !== 'string') ||
-          (parsed.duration !== undefined && (typeof parsed.duration !== 'number' || !Number.isFinite(parsed.duration))) ||
-          (parsed.isrc !== undefined && typeof parsed.isrc !== 'string')) return null;
-      if (parsed.source === 'netease' && !/^\d+$/.test(parsed.id)) return null;
+      const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, any>;
+      if (!parsed || typeof parsed !== 'object' ||
+          (parsed.fallbacks !== undefined && (!Array.isArray(parsed.fallbacks) || parsed.fallbacks.length > 20 ||
+            parsed.fallbacks.some((item: unknown) => !isValidPayload(item)))) ||
+          !isValidPayload(parsed)) return null;
       return parsed as TrackPayload;
     } catch { return null; }
   }
+}
+
+
+function isValidPayload(value: any): value is Omit<TrackPayload, 'fallbacks'> {
+  return value && ['muzo', 'kuwo', 'kugou', 'netease', 'joox'].includes(value.source) &&
+    typeof value.id === 'string' && value.id.length > 0 &&
+    typeof value.title === 'string' && value.title.length > 0 &&
+    (value.artist === undefined || typeof value.artist === 'string') &&
+    (value.duration === undefined || (typeof value.duration === 'number' && Number.isFinite(value.duration))) &&
+    (value.isrc === undefined || typeof value.isrc === 'string') &&
+    (value.source !== 'netease' || /^\d+$/.test(value.id));
+}
+
+function sameRecording(a: QobuzTrack, b: QobuzTrack): boolean {
+  const isrcA = normalizeIsrc(a.isrc);
+  const isrcB = normalizeIsrc(b.isrc);
+  if (isrcA && isrcB) return isrcA === isrcB;
+  if (!normalizeTrackText(a.title) || normalizeTrackText(a.title) !== normalizeTrackText(b.title)) return false;
+  const artistsA = artistTokens(a.artist);
+  const artistsB = artistTokens(b.artist);
+  if (artistsA.length && artistsB.length && !artistsA.some(artist => artistsB.includes(artist))) return false;
+  if (a.duration !== undefined && b.duration !== undefined) {
+    const tolerance = Math.max(4, Math.round(Math.max(a.duration, b.duration) * 0.03));
+    if (Math.abs(a.duration - b.duration) > tolerance) return false;
+  }
+  return true;
 }
 
 export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTrack[]): QobuzTrack | null {
