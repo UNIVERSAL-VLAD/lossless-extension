@@ -3,7 +3,7 @@ import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { filterRelevantSearchResults, normalizeTrack, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { filterRelevantSearchResults, normalizeTrack, publicId, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
@@ -205,19 +205,31 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
-      const stream = await provider.getStream(upstreamId, quality, atmos);
-      if (!stream) throw notFound("track not available");
+      let stream;
+      let playbackUpstreamId = upstreamId;
+      if (provider instanceof PrimaryFallbackProvider) {
+        const resolved = await provider.getStreamWithFallback(upstreamId, quality, atmos);
+        if (!resolved) throw notFound("track not available");
+        stream = resolved.stream;
+        playbackUpstreamId = resolved.upstreamId;
+      } else {
+        stream = await provider.getStream(upstreamId, quality, atmos);
+        if (!stream) throw notFound("track not available");
+      }
+      const playbackId = playbackUpstreamId === upstreamId
+        ? id
+        : publicId({ upstreamId: playbackUpstreamId, title: "playback fallback" });
       try {
         const rendition = streamResponse(stream, quality);
         if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
             (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(upstreamId) || provider.isKuwoTrack(upstreamId) || provider.isKugouTrack(upstreamId)))) {
-          const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
+          const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(playbackId), request.url);
           // Kuwo resolver URLs can be short-lived and the resolver may be
           // inconsistent across calls. Carry the already-resolved URL in a
           // short-lived HMAC ticket so /audio does not resolve the track again.
           if (provider instanceof KuwoProvider ||
               (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId))) {
-            audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")));
+            audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, playbackId, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")));
           }
           return json({ ...rendition, url: audioUrl.toString() });
         }
