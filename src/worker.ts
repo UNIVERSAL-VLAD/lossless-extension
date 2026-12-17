@@ -1,3 +1,4 @@
+import { createHmac } from "node:crypto";
 import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
@@ -13,6 +14,42 @@ import { KugouProvider } from "./providers/kugou.js";
 import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
+
+function createKuwoAudioTicket(url: string, trackId: string, secret: string): string {
+  const payload = Buffer.from(JSON.stringify({ url, trackId, expiresAt: Date.now() + 90_000 })).toString("base64url");
+  const signature = requireHmac(payload, secret);
+  return payload + "." + signature;
+}
+
+function readKuwoAudioTicket(ticket: string | null, trackId: string, secret: string): string | undefined {
+  if (!ticket) return undefined;
+  const [payload, signature, extra] = ticket.split(".");
+  if (!payload || !signature || extra !== undefined) return undefined;
+  const expected = requireHmac(payload, secret);
+  const a = Buffer.from(signature);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length || !timingSafeStringEqual(a, b)) return undefined;
+  try {
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { url?: unknown; trackId?: unknown; expiresAt?: unknown };
+    if (data.trackId !== trackId || typeof data.expiresAt !== "number" || data.expiresAt < Date.now() ||
+        typeof data.url !== "string") return undefined;
+    const url = new URL(data.url);
+    return url.protocol === "https:" && isPublicHttpsAudioUrl(url) ? url.toString() : undefined;
+  } catch { return undefined; }
+}
+
+function requireHmac(payload: string, secret: string): string {
+  return createHmac("sha256", secret || "lossless-extension-kuwo-audio-v1")
+    .update(payload).digest("base64url").slice(0, 32);
+}
+
+function timingSafeStringEqual(a: Uint8Array, b: Uint8Array): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a[i] ^ b[i];
+  return diff === 0;
+}
+
 
 type Handler = (query: URLSearchParams, params: string[], request: Request) => Promise<Response>;
 interface Route { pattern: RegExp; handler: Handler; }
@@ -130,27 +167,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
       try {
-        const candidates = filterRelevantSearchResults(query, await provider.search(query, quality, atmos));
-        // Kuwo's catalog FORMATS/MINFO fields only advertise a lossless
-        // edition; they do not prove that a FLAC stream can currently be
-        // resolved. Verify the actual resolver before exposing the result as
-        // LOSSLESS to Echo or the web UI. The provider's getStream performs a
-        // FLAC STREAMINFO probe, so lossy/expired resolver URLs are rejected.
-        const verifiedCandidates = quality === "LOSSLESS"
-          ? await Promise.all(candidates.map(async track => {
-              const isKuwo = provider instanceof KuwoProvider ||
-                (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(track.upstreamId));
-              if (!isKuwo) return track;
-              try {
-                const stream = await provider.getStream(track.upstreamId, "LOSSLESS", atmos);
-                return stream?.codec?.toLowerCase() === "flac" && stream.format?.toLowerCase() === "flac"
-                  ? { ...track, format: "FLAC", audioQuality: "LOSSLESS" }
-                  : null;
-              } catch { return null; }
-            }))
-          : candidates;
-        const tracks = verifiedCandidates.flatMap(track => {
-          if (!track) return [];
+        // Keep catalog search independent from playback resolution. A
+        // temporary resolver outage must not remove a valid catalog result;
+        // /stream reports playback availability when Echo actually requests it.
+        const tracks = filterRelevantSearchResults(query, await provider.search(query, quality, atmos)).flatMap(track => {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
@@ -192,6 +212,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
             (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(upstreamId) || provider.isKuwoTrack(upstreamId) || provider.isKugouTrack(upstreamId)))) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
+          // Kuwo resolver URLs can be short-lived and the resolver may be
+          // inconsistent across calls. Carry the already-resolved URL in a
+          // short-lived HMAC ticket so /audio does not resolve the track again.
+          if (provider instanceof KuwoProvider ||
+              (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId))) {
+            audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, id, config.qobuzIdSecret));
+          }
           return json({ ...rendition, url: audioUrl.toString() });
         }
         if (provider instanceof MonochromeProvider) {
@@ -332,7 +359,15 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           return provider.fetchMuzoAudio(upstreamId, request);
 
         const quality = parseQuality(params.get("quality") ?? undefined);
-        const stream = await provider.getStream(upstreamId, quality, "auto");
+        const isKuwoTrack = provider instanceof KuwoProvider ||
+          (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId));
+        const ticket = isKuwoTrack ? readKuwoAudioTicket(params.get("ticket"), id, config.qobuzIdSecret) : undefined;
+        // Use the exact URL resolved by /stream for Kuwo. Resolving a second
+        // time here caused intermittent empty audio responses when mirrors
+        // returned a URL only once or issued short-lived URLs.
+        const stream = ticket
+          ? { url: ticket, format: "flac" }
+          : await provider.getStream(upstreamId, quality, "auto");
         if (!stream) throw notFound("track not available");
         const sourceUrl = new URL(stream.url);
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
