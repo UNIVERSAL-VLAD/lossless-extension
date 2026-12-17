@@ -217,7 +217,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           // short-lived HMAC ticket so /audio does not resolve the track again.
           if (provider instanceof KuwoProvider ||
               (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId))) {
-            audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, id, config.qobuzIdSecret));
+            audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")));
           }
           return json({ ...rendition, url: audioUrl.toString() });
         }
@@ -361,7 +361,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const quality = parseQuality(params.get("quality") ?? undefined);
         const isKuwoTrack = provider instanceof KuwoProvider ||
           (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId));
-        const ticket = isKuwoTrack ? readKuwoAudioTicket(params.get("ticket"), id, config.qobuzIdSecret) : undefined;
+        const ticket = isKuwoTrack ? readKuwoAudioTicket(params.get("ticket"), id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")) : undefined;
         // Use the exact URL resolved by /stream for Kuwo. Resolving a second
         // time here caused intermittent empty audio responses when mirrors
         // returned a URL only once or issued short-lived URLs.
