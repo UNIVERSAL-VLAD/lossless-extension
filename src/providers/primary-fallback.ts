@@ -121,9 +121,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     if (!value.startsWith('primary1_')) return null;
     try {
       const parsed = JSON.parse(Buffer.from(value.slice(9), 'base64url').toString('utf8')) as Record<string, any>;
-      if (!isValidPayload(parsed) ||
+      if (!parsed || typeof parsed !== 'object' ||
           (parsed.fallbacks !== undefined && (!Array.isArray(parsed.fallbacks) || parsed.fallbacks.length > 20 ||
-            parsed.fallbacks.some((item: unknown) => !isValidPayload(item))))) return null;
+            parsed.fallbacks.some((item: unknown) => !isValidPayload(item)))) ||
+          !isValidPayload(parsed)) return null;
       return parsed as TrackPayload;
     } catch { return null; }
   }
