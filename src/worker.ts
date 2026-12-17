@@ -11,7 +11,7 @@ import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
 import { KuwoProvider } from "./providers/kuwo.js";
 import { KugouProvider } from "./providers/kugou.js";
-import type { QobuzProvider, Quality, PublicTrack } from "./types.js";
+import type { QobuzProvider, QobuzStream, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
 
@@ -205,7 +205,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
-      let stream;
+      let stream: QobuzStream | null;
       let playbackUpstreamId = upstreamId;
       if (provider instanceof PrimaryFallbackProvider) {
         const resolved = await provider.getStreamWithFallback(upstreamId, quality, atmos);
