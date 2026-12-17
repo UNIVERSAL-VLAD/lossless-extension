@@ -66,10 +66,14 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const normalizedQuery = normalizeSearchText(query);
-  if (!normalizedQuery || !/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u.test(query))
-    return tracks;
+  const cjkQuery = query.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu)?.join("");
+  if (!cjkQuery) return tracks;
 
+  // Mixed-script searches often include a romanized translation after the
+  // native title, e.g. "遭難 (Distress)". Match the native-script portion
+  // independently so the English annotation does not hide valid catalog hits.
+  const normalizedQuery = normalizeSearchText(cjkQuery);
+  if (!normalizedQuery) return tracks;
   const matches = tracks.filter(track =>
     normalizeSearchText(track.title).includes(normalizedQuery) ||
     normalizeSearchText(track.artist ?? "").includes(normalizedQuery),
