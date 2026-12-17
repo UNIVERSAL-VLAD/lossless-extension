@@ -79,3 +79,16 @@ test('ordinary Latin searches preserve provider result ordering', () => {
   const tracks = [{ title: 'First' }, { title: 'Second' }];
   assert.deepEqual(filterRelevantSearchResults('cherry pop', tracks), tracks);
 });
+
+
+test('mixed Japanese and romanized queries match the native title portion', () => {
+  const tracks = [
+    { title: '遭難', artist: '東京事変' },
+    { title: 'ビビデバ', artist: '星街すいせい' },
+    { title: 'プレイバック', artist: 'YOASOBI' },
+    { title: 'Unrelated English Song', artist: 'Another Artist' },
+  ];
+  assert.deepEqual(filterRelevantSearchResults('遭難 (Distress)', tracks), [tracks[0]]);
+  assert.deepEqual(filterRelevantSearchResults('ビビデバ - BIBIDIBA', tracks), [tracks[1]]);
+  assert.deepEqual(filterRelevantSearchResults('プレイバック - Playback', tracks), [tracks[2]]);
+});
