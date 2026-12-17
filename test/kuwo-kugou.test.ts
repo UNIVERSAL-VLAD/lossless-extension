@@ -58,6 +58,48 @@ test('Kuwo returns only FLAC catalog rows and verifies the resolved STREAMINFO',
   } finally { globalThis.fetch = originalFetch; }
 });
 
+test('Kuwo audio proxy reuses the URL resolved by /stream instead of resolving twice', async () => {
+  const originalFetch = globalThis.fetch;
+  const header = flacHeader(44100, 16, 180);
+  let resolverCalls = 0;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = String(input);
+    if (url.includes('search.kuwo.cn/r.s')) {
+      return json({ abslist: [{
+        DC_TARGETID: 'dc-12345', MUSICRID: 'MUSIC_99999', SONGNAME: 'Playback',
+        ARTIST: 'Demo Artist', DURATION: '180', FORMATS: 'ALFLAC',
+      }] });
+    }
+    if (url.includes('yy.kxwa.top/lx/api') || url.includes('musicapi.haitangw.net') || url.includes('music.nxinxz.com')) {
+      resolverCalls++;
+      return json({ code: 200, data: { url: 'https://kwcdn.kuwo.cn/audio/playback.flac' } });
+    }
+    if (url.includes('kwcdn.kuwo.cn/audio/playback.flac')) {
+      return new Response(header, { status: 206, headers: {
+        'content-range': 'bytes 0-41/30000000', 'content-type': 'audio/flac', 'accept-ranges': 'bytes',
+      } });
+    }
+    return new Response(null, { status: 404 });
+  }) as typeof fetch;
+  try {
+    const env = { QOBUZ_ID_SECRET: 'test-secret' };
+    const search = await worker.fetch(new Request('https://example.workers.dev/s/search?q=Playback&quality=LOSSLESS'), env);
+    const data = await search.json() as { tracks: Array<{ id: string }> };
+    assert.equal(data.tracks.length, 1);
+    const trackId = data.tracks[0].id;
+    const streamResponse = await worker.fetch(new Request(
+      'https://example.workers.dev/s/stream/' + encodeURIComponent(trackId) + '?quality=LOSSLESS',
+    ), env);
+    assert.equal(streamResponse.status, 200);
+    const rendition = await streamResponse.json() as { url: string };
+    assert.match(rendition.url, /ticket=/);
+    const resolverCallsAfterStream = resolverCalls;
+    const audio = await worker.fetch(new Request(rendition.url, { headers: { Range: 'bytes=0-41' } }), env);
+    assert.equal(audio.status, 206);
+    assert.equal(resolverCalls, resolverCallsAfterStream);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
 test('Kuwo JSON mirrors receive MUSICRID while the LX resolver receives DC_TARGETID', async () => {
   const originalFetch = globalThis.fetch;
   const header = flacHeader(44100, 16, 180);
