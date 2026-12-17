@@ -222,7 +222,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       try {
         const rendition = streamResponse(stream, quality);
         if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
-            (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(upstreamId) || provider.isKuwoTrack(upstreamId) || provider.isKugouTrack(upstreamId)))) {
+            (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(playbackUpstreamId) || provider.isKuwoTrack(playbackUpstreamId) || provider.isKugouTrack(playbackUpstreamId)))) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(playbackId), request.url);
           // Kuwo resolver URLs can be short-lived and the resolver may be
           // inconsistent across calls. Carry the already-resolved URL in a
