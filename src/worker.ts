@@ -228,7 +228,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           // inconsistent across calls. Carry the already-resolved URL in a
           // short-lived HMAC ticket so /audio does not resolve the track again.
           if (provider instanceof KuwoProvider ||
-              (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId))) {
+              (provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(playbackUpstreamId))) {
             audioUrl.searchParams.set("ticket", createKuwoAudioTicket(rendition.url, playbackId, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")));
           }
           return json({ ...rendition, url: audioUrl.toString() });
