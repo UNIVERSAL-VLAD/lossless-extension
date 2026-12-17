@@ -53,7 +53,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return candidates.map(candidate => {
       const fallbacks = candidates
         .filter(other => other.source !== candidate.source && sameRecording(candidate.track, other.track))
-        .map(other => this.toPayload(other.track, other.source));
+        .map(other => this.toPayload(other.track, other.source))
+        .slice(0, 4);
       return this.wrapTrack(candidate.track, candidate.source, fallbacks);
     });
   }
