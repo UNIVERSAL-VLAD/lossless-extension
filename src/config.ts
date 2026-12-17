@@ -15,6 +15,7 @@ export interface Config {
   neteaseBaseUrl?: string;
   jamendoClientId?: string;
   muzoApiKey?: string;
+  qobuzIdSecret?: string;
 }
 export type Environment = Record<string, string | undefined>;
 
@@ -42,5 +43,6 @@ export function loadConfig(env: Environment = process.env): Config {
     neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
     jamendoClientId: env.JAMENDO_CLIENT_ID,
     muzoApiKey: env.MUZO_API_KEY,
+    qobuzIdSecret: env.QOBUZ_ID_SECRET,
   };
 }
