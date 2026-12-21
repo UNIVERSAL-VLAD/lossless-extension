@@ -163,3 +163,17 @@ test('partial Latin title verification tolerates a different artist alias', () =
   const result = filterRelevantSearchResults('Aria Math Daniel Rosenfeld', tracks);
   assert.deepEqual(result, [tracks[0], tracks[1]]);
 });
+test('exact Japanese title wins over a longer title that merely contains it', () => {
+  const tracks = [
+    { title: '手、冷たいな', artist: 'KIMOCEAN' },
+    { title: '冷たいな', artist: '重音テト' },
+    { title: '冷たいな (feat. 重音テト)', artist: 'Original Artist' },
+  ];
+  assert.deepEqual(filterRelevantSearchResults('冷たいな - You\'re cold Gomennasai ga ienakute', tracks), [tracks[1], tracks[2], tracks[0]]);
+});
+
+test('exact title match from a later query batch can outrank earlier broad matches', () => {
+  const earlierBatch = [{ title: '手、冷たいな', artist: 'KIMOCEAN' }];
+  const laterBatch = [{ title: '冷たいな', artist: '重音テト' }];
+  assert.deepEqual(filterRelevantSearchResults('冷たいな - You\'re cold', [...earlierBatch, ...laterBatch]), [laterBatch[0], earlierBatch[0]]);
+});

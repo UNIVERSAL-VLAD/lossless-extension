@@ -174,16 +174,17 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // Search the exact title first, then native-script variants, and deduplicate by source ID.
         const variants = searchQueryVariants(query);
         const batches = await Promise.all(variants.map(async variant => {
-          try { return filterRelevantSearchResults(variant, await provider.search(variant, quality, atmos)); }
+          try { return await provider.search(variant, quality, atmos); }
           catch { return []; }
         }));
         const seen = new Set<string>();
-        const tracks = batches.flat().filter(track => {
+        const uniqueTracks = batches.flat().filter(track => {
           const identity = searchTrackIdentity(track);
           if (seen.has(identity)) return false;
           seen.add(identity);
           return true;
-        }).flatMap(track => {
+        });
+        const tracks = filterRelevantSearchResults(query, uniqueTracks).flatMap(track => {
           try {
             const normalized = normalizeTrack(track);
             // Echo may send a translated/annotated library title that differs from
