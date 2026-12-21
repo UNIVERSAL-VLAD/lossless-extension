@@ -117,3 +117,30 @@ test('search identity deduplicates root results with different fallback payloads
 test('Latin-only titles with parenthetical annotations are not expanded', () => {
   assert.deepEqual(searchQueryVariants("You're cold (feat. Kasane Teto)"), ["You're cold (feat. Kasane Teto)"]);
 });
+test('Latin title plus a different artist alias falls back to the title phrase', () => {
+  const variants = searchQueryVariants('Aria Math Daniel Rosenfeld');
+  assert.equal(variants[0], 'Aria Math Daniel Rosenfeld');
+  assert.ok(variants.includes('Aria Math'));
+  const tracks = [{ title: 'Aria Math', artist: 'C418' }, { title: 'Aria Math (Protostar Remix)', artist: 'Other Artist' }];
+  assert.deepEqual(filterRelevantSearchResults('Aria Math Daniel Rosenfeld', tracks), []);
+  assert.deepEqual(filterRelevantSearchResults('Aria Math', tracks), [tracks[0], tracks[1]]);
+});
+
+test('Japanese Echo query with appended artist and track text includes the native title alone', () => {
+  const variants = searchQueryVariants('冷たいな (cu 重音テト) ごめんなさいが言えなくて');
+  assert.ok(variants.includes('冷たいな'));
+  const tracks = [{ title: '冷たいな', artist: '重音テト' }, { title: '別の曲', artist: '重音テト' }];
+  assert.deepEqual(filterRelevantSearchResults('冷たいな', tracks), [tracks[0]]);
+});
+
+test('Latin-only queries keep original first while trying shorter title prefixes', () => {
+  assert.deepEqual(searchQueryVariants('Blinding Lights The Weeknd').slice(0, 3), ['Blinding Lights The Weeknd', 'Blinding Lights The', 'Blinding Lights']);
+});
+test('Echo-facing title mirrors the incoming query without changing the provider playback ID', () => {
+  const source = { upstreamId: 'muzo:abcdefghijk', title: '冷たいな', artist: '重音テト' };
+  const normalized = normalizeTrack(source);
+  const echoed = { ...normalized, title: '冷たいな - You\'re cold Gomennasai ga ienakute' };
+  assert.equal(echoed.title, '冷たいな - You\'re cold Gomennasai ga ienakute');
+  assert.equal(echoed.id, normalized.id);
+  assert.equal(upstreamIdFromPublicId(echoed.id), 'muzo:abcdefghijk');
+});
