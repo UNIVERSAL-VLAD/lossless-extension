@@ -189,7 +189,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
             // Echo may send a translated/annotated library title that differs from
             // the provider catalog title. Keep the provider ID for exact playback,
             // but echo the requested metadata back so Echo can match its own item.
-            return [{ ...normalized, title: query }];
+            return provider instanceof PrimaryFallbackProvider
+              ? [{ ...normalized, title: query, artist: undefined, album: undefined, duration: undefined, isrc: undefined, artworkURL: undefined }]
+              : [{ ...normalized, title: query }];
           } catch { return []; }
         });
         searchCache.set(key, tracks);

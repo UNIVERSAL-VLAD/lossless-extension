@@ -144,3 +144,22 @@ test('Echo-facing title mirrors the incoming query without changing the provider
   assert.equal(echoed.id, normalized.id);
   assert.equal(upstreamIdFromPublicId(echoed.id), 'muzo:abcdefghijk');
 });
+test('partial native-script title verification accepts Echo queries with appended metadata', () => {
+  const tracks = [
+    { title: '冷たいな', artist: '重音テト' },
+    { title: '手、冷たいな', artist: 'KIMOCEAN' },
+    { title: '別の曲', artist: '重音テト' },
+  ];
+  const result = filterRelevantSearchResults('冷たいな 重音テト ごめんなさいが言えなくて', tracks);
+  assert.deepEqual(result, [tracks[0]]);
+});
+
+test('partial Latin title verification tolerates a different artist alias', () => {
+  const tracks = [
+    { title: 'Aria Math', artist: 'C418' },
+    { title: 'Aria Math (Protostar Remix)', artist: 'Other Artist' },
+    { title: 'Different Song', artist: 'Daniel Rosenfeld' },
+  ];
+  const result = filterRelevantSearchResults('Aria Math Daniel Rosenfeld', tracks);
+  assert.deepEqual(result, [tracks[0], tracks[1]]);
+});
