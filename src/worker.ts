@@ -392,9 +392,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
         const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
         const isPrimaryKugou = provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId);
-        const isKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
+        const isAllowedKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
-            !(isKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
+            !(isAllowedKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
         const headers = new Headers({ "Accept-Encoding": "identity" });
