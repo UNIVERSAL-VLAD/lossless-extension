@@ -200,8 +200,17 @@ export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTra
 function artistTokens(value?: string): string[] {
   if (!value) return [];
   return value.split(/[,;、/&+]\s*/u)
-    .map(part => normalizeTrackText(part))
+    .map(part => canonicalArtistToken(normalizeTrackText(part)))
     .filter(Boolean);
+}
+
+/**
+ * C418 is Daniel Rosenfeld's artist name. Catalogs inconsistently expose
+ * the stage name and legal name, so treat these two exact normalized names
+ * as one artist for same-recording fallback and cross-provider matching.
+ */
+function canonicalArtistToken(value: string): string {
+  return value === "c418" || value === "danielrosenfeld" ? "c418" : value;
 }
 
 function normalizeIsrc(value?: string): string {
