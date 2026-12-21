@@ -65,8 +65,8 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
-  const nativeTokens = tokens.filter(token => /[^\\p{Script=Latin}\\p{M}\\p{N}]/u.test(token));
+  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const nativeTokens = tokens.filter(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
   const normalizedTokens = (nativeTokens.length ? nativeTokens : tokens).map(normalizeSearchText).filter(Boolean);
   if (normalizedTokens.length === 0) return tracks;
   // Echo may append artist/album/romanized metadata to its title query.
