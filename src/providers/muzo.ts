@@ -57,13 +57,23 @@ export class MuzoProvider implements QobuzProvider {
       quality: 'LOSSLESS', manifest: 'none', encrypted: false };
   }
 
-  async fetchAudio(trackId: string, request: Request): Promise<Response> {
+  async fetchAudio(trackId: string, request: Request, resolvedUrl?: string): Promise<Response> {
     const id = this.id(trackId);
     if (!id) return new Response('Not found', { status: 404 });
 
-    // Reuse the validated FLAC CDN URL for several hours. If this isolate has
-    // no cached lookup, resolve and byte-check FLAC before forwarding playback.
-    const url = await this.resolveLosslessUrl(id);
+    // Root playback passes the exact URL already selected and FLAC-probed by /stream.
+    // Isolated Muzo playback can still resolve by ID when no signed URL is supplied.
+    let url = resolvedUrl;
+    if (url) {
+      try {
+        if (!isSafeCdnUrl(new URL(url)))
+          return Response.json({ error: 'Muzo audio URL is invalid' }, { status: 502 });
+      } catch {
+        return Response.json({ error: 'Muzo audio URL is invalid' }, { status: 502 });
+      }
+    } else {
+      url = await this.resolveLosslessUrl(id) ?? undefined;
+    }
     if (!url) return Response.json({ error: 'Muzo FLAC rendition unavailable' }, { status: 502 });
 
     const upstream = await this.fetchCdn(url, request.method, request.headers.get('Range') ?? undefined);
