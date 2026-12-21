@@ -63,6 +63,21 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return (await this.getStreamWithFallback(trackId, quality, atmos))?.stream ?? null;
   }
 
+  // Resolve only the source represented by the selected browser row. Cross-provider
+  // fallbacks can be a remix or alternate recording even when metadata looks similar.
+  async getSelectedStream(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
+    const payload = this.decodeTrack(trackId);
+    if (!payload) return null;
+    try {
+      const stream = await this.providerStream(payload, quality, atmos);
+      if (!stream) return null;
+      // Keep the original signed public-result identity all the way to /audio.
+      return { stream, upstreamId: trackId };
+    } catch {
+      return null;
+    }
+  }
+
   async getStreamWithFallback(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
@@ -102,10 +117,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return this.decodeTrack(trackId)?.source === 'netease';
   }
 
-  async fetchMuzoAudio(trackId: string, request: Request): Promise<Response> {
+  async fetchMuzoAudio(trackId: string, request: Request, resolvedUrl?: string): Promise<Response> {
     const payload = this.decodeTrack(trackId);
     if (!payload || payload.source !== 'muzo') return new Response('Not found', { status: 404 });
-    return this.muzo.fetchAudio(payload.id, request);
+    return this.muzo.fetchAudio(payload.id, request, resolvedUrl);
   }
 
   private toPayload(track: QobuzTrack, source: TrackPayload['source']): Omit<TrackPayload, 'fallbacks'> {

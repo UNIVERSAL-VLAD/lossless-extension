@@ -208,8 +208,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       let stream: QobuzStream | null;
       let playbackUpstreamId = upstreamId;
       if (provider instanceof PrimaryFallbackProvider) {
-        const resolved = await provider.getStreamWithFallback(upstreamId, quality, atmos);
-        if (!resolved) throw notFound("track not available");
+        // Echo must play the exact provider candidate represented by the selected
+        // browser row. Do not silently switch to a cross-provider fallback recording.
+        const resolved = await provider.getSelectedStream(upstreamId, quality, atmos);
+        if (!resolved) throw notFound("selected search result is not playable");
         stream = resolved.stream;
         playbackUpstreamId = resolved.upstreamId;
       } else {
@@ -229,7 +231,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           // provider list a second time. Muzo retains its authenticated provider proxy.
           const needsResolvedUrlTicket =
             provider instanceof KuwoProvider || provider instanceof KugouProvider ||
-            (provider instanceof PrimaryFallbackProvider && !provider.isMuzoTrack(playbackUpstreamId));
+            provider instanceof PrimaryFallbackProvider;
           if (needsResolvedUrlTicket) {
             audioUrl.searchParams.set("ticket", createAudioTicket(
               rendition.url,
@@ -377,10 +379,16 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "audio_id" });
 
-        // Root Muzo audio is verified during /stream. Keep its authenticated proxy,
-        // but let every other root provider continue through the generic audio proxy.
-        if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId))
-          return provider.fetchMuzoAudio(upstreamId, request);
+        // Root Muzo audio must use the exact FLAC URL selected and probed by /stream.
+        // Re-resolving by Muzo ID here can return a different rendition.
+        if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId)) {
+          const resolvedUrl = readAudioTicket(
+            params.get("ticket"), id, config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
+          );
+          if (!resolvedUrl)
+            throw new AppError(403, "Resolved Muzo audio ticket is missing or invalid", true, "AUDIO_TICKET_INVALID", { stage: "muzo_audio_ticket" });
+          return provider.fetchMuzoAudio(upstreamId, request, resolvedUrl);
+        }
 
         const quality = parseQuality(params.get("quality") ?? undefined);
         const isKuwoTrack = provider instanceof KuwoProvider ||

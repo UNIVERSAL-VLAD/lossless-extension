@@ -1000,3 +1000,67 @@ test("root JOOX result keeps its browser-selected track and exact stream through
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("root Muzo playback keeps the exact selected browser candidate and resolved FLAC URL", async () => {
+  const originalFetch = globalThis.fetch;
+  const primaryId = "primary1_" + Buffer.from(JSON.stringify({
+    source: "muzo", id: "abcdefghijk", title: "Aria Math", artist: "C418", duration: 311,
+    fallbacks: [{ source: "netease", id: "416892104", title: "Aria Math", artist: "C418", duration: 311 }],
+  })).toString("base64url");
+  const id = normalizeTrack({ upstreamId: primaryId, title: "Aria Math", artist: "C418" }).id;
+  let muzoResolveCalls = 0;
+  let neteaseResolveCalls = 0;
+  const cdnRanges: string[] = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/lossless") {
+      muzoResolveCalls++;
+      assert.equal(url.searchParams.get("id"), "abcdefghijk");
+      return Response.json({ format: "flac", url: "https://cdn.muzo.example/aria-math-original.flac" });
+    }
+    if (url.hostname === "cdn.muzo.example") {
+      const range = headers.get("Range") ?? "";
+      cdnRanges.push(range);
+      return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0]), {
+        status: 206,
+        headers: {
+          "Content-Type": "audio/flac",
+          "Content-Range": range === "bytes=0-3" ? "bytes 0-3/1000000" : "bytes 0-7/1000000",
+          "Accept-Ranges": "bytes",
+        },
+      });
+    }
+    if (url.hostname === "api.qijieya.cn") {
+      neteaseResolveCalls++;
+      throw new Error("NetEase fallback must not be resolved for a selected Muzo result");
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const streamResponse = await worker.fetch(
+      new Request("https://addon.example/stream/" + encodeURIComponent(id) + "?quality=lossless"),
+      { MUZO_API_KEY: "test-muzo-key" },
+    );
+    assert.equal(streamResponse.status, 200);
+    const rendition = await streamResponse.json() as { url: string; format: string };
+    assert.equal(rendition.format, "flac");
+    const audioUrl = new URL(rendition.url);
+    assert.ok(audioUrl.searchParams.has("ticket"), "Muzo must receive a signed exact-URL ticket");
+    assert.equal(decodeURIComponent(audioUrl.pathname.split("/").pop() ?? ""), id);
+
+    const audioResponse = await worker.fetch(
+      new Request(rendition.url, { headers: { Range: "bytes=0-7" } }),
+      { MUZO_API_KEY: "test-muzo-key" },
+    );
+    assert.equal(audioResponse.status, 206);
+    assert.equal(audioResponse.headers.get("Content-Type"), "audio/flac");
+    assert.equal(muzoResolveCalls, 1, "Muzo must not resolve the track again during /audio");
+    assert.equal(neteaseResolveCalls, 0, "playback must not switch to a cross-provider fallback");
+    assert.deepEqual(cdnRanges, ["bytes=0-3", "bytes=0-7"]);
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
