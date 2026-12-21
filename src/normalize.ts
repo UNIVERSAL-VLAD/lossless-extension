@@ -57,35 +57,40 @@ export function normalizeTrack(
 }
 
 /**
- * Japanese, Chinese, and Korean searches are especially prone to unrelated
- * transliterated/English results from broad catalog endpoints. For these
- * queries, only keep tracks whose title or artist actually contains the query.
- * This is shared by the root search and every isolated letter route.
+ * For queries containing non-Latin scripts, remove broad-catalog results
+ * that do not contain the native-script query. Latin annotations in mixed
+ * queries (for example "遭難 (Distress)") are ignored for relevance.
  */
 export function filterRelevantSearchResults<T extends { title: string; artist?: string }>(
   query: string,
   tracks: T[],
 ): T[] {
-  // Apply strict relevance filtering only when the query contains at least
-  // one non-Latin writing-system token. This covers Japanese, Chinese,
-  // Korean, Cyrillic, Arabic, Greek, Devanagari, Thai, and other scripts.
-  // Latin annotations such as "(Distress)" are intentionally ignored.
-  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
-  const nativeTokens = tokens.filter(token => /[^\\p{Script=Latin}\\p{M}\\p{N}]/u.test(token));
-  if (!nativeTokens.length) return tracks;
+  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const nativeTokens = tokens.filter(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
+  if (nativeTokens.length === 0) return tracks;
 
-  const normalizedQuery = normalizeSearchText(nativeTokens.join(""));
-  if (!normalizedQuery) return tracks;
+  const normalizedTokens = nativeTokens.map(normalizeSearchText).filter(Boolean);
+  if (normalizedTokens.length === 0) return tracks;
 
-  const matches = tracks.filter(track =>
-    normalizeSearchText(track.title).includes(normalizedQuery) ||
-    normalizeSearchText(track.artist ?? "").includes(normalizedQuery),
-  );
+  const matches = tracks.filter(track => {
+    const title = normalizeSearchText(track.title);
+    const artist = normalizeSearchText(track.artist ?? "");
+    // Every native token must occur in the title or artist. This handles
+    // mixed-script titles without requiring Latin transliterations to match.
+    return normalizedTokens.every(token => title.includes(token) || artist.includes(token));
+  });
+
+  // Exact native-title matches first, then title matches, then artist matches.
   return matches.sort((a, b) => {
-    const titleA = normalizeSearchText(a.title);
-    const titleB = normalizeSearchText(b.title);
-    const score = (title: string) => title === normalizedQuery ? 0 : title.startsWith(normalizedQuery) ? 1 : 2;
-    return score(titleA) - score(titleB);
+    const score = (track: T) => {
+      const title = normalizeSearchText(track.title);
+      const artist = normalizeSearchText(track.artist ?? "");
+      const exact = normalizedTokens.every(token => title === token);
+      const titleMatch = normalizedTokens.every(token => title.includes(token));
+      const artistMatch = normalizedTokens.every(token => artist.includes(token));
+      return exact ? 0 : titleMatch ? 1 : artistMatch ? 2 : 3;
+    };
+    return score(a) - score(b);
   });
 }
 
