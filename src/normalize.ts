@@ -101,9 +101,7 @@ function normalizeSearchText(value: string): string {
 /** Echo may store native and translated titles for the same recording on different devices. */
 export function searchQueryVariants(query: string): string[] {
   const original = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
-  if (!original) return [];
-  const nativeTokens = original.match(/[^\p{Script=Latin}\p{M}\p{N}\s]/gu) ?? [];
-  if (nativeTokens.length === 0) return [original];
+  if (!original || !hasNativeScript(original)) return original ? [original] : [];
   const variants: string[] = [original];
   const separator = /\s+[-–—|]\s+/u;
   const split = separator.exec(original);
@@ -116,12 +114,17 @@ export function searchQueryVariants(query: string): string[] {
   const extras = [...annotations];
   if (split) {
     const suffix = original.slice(split.index + split[0].length).replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").trim();
-    if (suffix && /[^\p{Script=Latin}\p{M}\p{N}\s]/u.test(suffix)) extras.push(suffix);
+    if (suffix && hasNativeScript(suffix)) extras.push(suffix);
   }
   const combined = [base, ...extras].filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
   if (combined && combined !== original && !variants.includes(combined)) variants.push(combined);
-  for (const extra of extras) if (/[^\p{Script=Latin}\p{M}\p{N}\s]/u.test(extra) && !variants.includes(extra)) variants.push(extra);
+  for (const extra of extras) if (hasNativeScript(extra) && !variants.includes(extra)) variants.push(extra);
   return [...new Set(variants)].slice(0, 4);
+}
+
+function hasNativeScript(value: string): boolean {
+  const tokens = value.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return tokens.some(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
 }
 
 /** Stable identity across root payloads whose fallback lists may differ. */
