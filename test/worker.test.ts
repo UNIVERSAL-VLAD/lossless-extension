@@ -942,3 +942,61 @@ test("root Echo playback keeps the exact NetEase fallback selected by /stream", 
     globalThis.fetch = originalFetch;
   }
 });
+
+test("root JOOX result keeps its browser-selected track and exact stream through /audio", async () => {
+  const originalFetch = globalThis.fetch;
+  const primaryId = "primary1_" + Buffer.from(JSON.stringify({
+    source: "joox", id: "joox:joox-aria-math", title: "Aria Math", artist: "C418", duration: 311,
+    fallbacks: [{ source: "netease", id: "416892104", title: "Aria Math", artist: "C418", duration: 311 }],
+  })).toString("base64url");
+  const id = normalizeTrack({ upstreamId: primaryId, title: "Aria Math", artist: "C418", duration: 311 }).id;
+  let jooxResolveCalls = 0;
+  let neteaseResolveCalls = 0;
+  let audioRange = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "music-api.gdstudio.xyz") {
+      jooxResolveCalls++;
+      assert.equal(url.searchParams.get("source"), "joox");
+      return Response.json({ url: "https://cdn.joox.com/aria-math.flac", br: 1411 });
+    }
+    if (url.hostname === "cdn.joox.com") {
+      audioRange = new Headers(init?.headers).get("Range") ?? "";
+      return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 1, 2, 3, 4]), {
+        status: 206,
+        headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-7/1000000", "Accept-Ranges": "bytes" },
+      });
+    }
+    if (url.hostname === "api.qijieya.cn") {
+      neteaseResolveCalls++;
+      return new Response(null, { status: 302, headers: { Location: "https://m701.music.126.net/other-aria-math.flac" } });
+    }
+    throw new Error("Unexpected request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const streamResponse = await worker.fetch(
+      new Request("https://addon.example/stream/" + encodeURIComponent(id) + "?quality=lossless"), {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const rendition = await streamResponse.json() as { url: string; format: string };
+    assert.equal(rendition.format, "flac");
+    const audioUrl = new URL(rendition.url);
+    assert.match(audioUrl.pathname, /\/audio\//);
+    assert.ok(audioUrl.searchParams.has("ticket"));
+    const selectedId = decodeURIComponent(audioUrl.pathname.split("/").pop() ?? "");
+    assert.equal(selectedId, id, "the browser's first JOOX result ID must remain the selected playback ID");
+
+    const callsAfterStream = { jooxResolveCalls, neteaseResolveCalls };
+    const audio = await worker.fetch(
+      new Request(rendition.url, { headers: { Range: "bytes=0-7" } }), {},
+    );
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal(audioRange, "bytes=0-7");
+    assert.deepEqual({ jooxResolveCalls, neteaseResolveCalls }, callsAfterStream,
+      "/audio must not re-index or switch to another provider after /stream selected the browser result");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
