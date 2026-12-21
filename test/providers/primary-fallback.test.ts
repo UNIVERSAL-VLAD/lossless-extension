@@ -179,3 +179,39 @@ test('root search keeps results from the other providers when one catalog fails'
     mock.restore();
   }
 });
+
+test('C418 and Daniel Rosenfeld are recognized as the same artist for stream matching', () => {
+  const wanted: TrackPayload = {
+    source: 'muzo',
+    id: 'muzo:aria-math',
+    title: 'Aria Math',
+    artist: 'C418',
+    duration: 234,
+  };
+  const correct: QobuzTrack = {
+    upstreamId: 'netease:aria-math',
+    title: 'Aria Math',
+    artist: 'Daniel Rosenfeld',
+    duration: 235,
+  };
+
+  assert.equal(selectMonochromeMatch(wanted, [correct])?.upstreamId, correct.upstreamId);
+});
+
+test('artist aliases do not match unrelated artists', () => {
+  const wanted: TrackPayload = {
+    source: 'muzo',
+    id: 'muzo:aria-math',
+    title: 'Aria Math',
+    artist: 'C418',
+    duration: 234,
+  };
+  const unrelated: QobuzTrack = {
+    upstreamId: 'wrong-artist',
+    title: 'Aria Math',
+    artist: 'Daniel Rosenfeld Orchestra',
+    duration: 234,
+  };
+
+  assert.equal(selectMonochromeMatch(wanted, [unrelated]), null);
+});
