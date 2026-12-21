@@ -66,14 +66,17 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const cjkQuery = query.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/gu)?.join("");
-  if (!cjkQuery) return tracks;
+  // Apply strict relevance filtering only when the query contains at least
+  // one non-Latin writing-system token. This covers Japanese, Chinese,
+  // Korean, Cyrillic, Arabic, Greek, Devanagari, Thai, and other scripts.
+  // Latin annotations such as "(Distress)" are intentionally ignored.
+  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
+  const nativeTokens = tokens.filter(token => /[^\\p{Script=Latin}\\p{M}\\p{N}]/u.test(token));
+  if (!nativeTokens.length) return tracks;
 
-  // Mixed-script searches often include a romanized translation after the
-  // native title, e.g. "遭難 (Distress)". Match the native-script portion
-  // independently so the English annotation does not hide valid catalog hits.
-  const normalizedQuery = normalizeSearchText(cjkQuery);
+  const normalizedQuery = normalizeSearchText(nativeTokens.join(""));
   if (!normalizedQuery) return tracks;
+
   const matches = tracks.filter(track =>
     normalizeSearchText(track.title).includes(normalizedQuery) ||
     normalizeSearchText(track.artist ?? "").includes(normalizedQuery),
