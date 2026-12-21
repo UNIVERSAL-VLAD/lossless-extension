@@ -819,3 +819,40 @@ test("root Echo route reuses the resolved Kugou FLAC URL for Range playback", as
     globalThis.fetch = originalFetch;
   }
 });
+
+test("root audio proxy resolves the exact NetEase fallback selected during playback", async () => {
+  const originalFetch = globalThis.fetch;
+  const upstreamId = "primary1_" + Buffer.from(JSON.stringify({
+    source: "netease", id: "416892104", title: "Aria Math", artist: "C418", duration: 311,
+  })).toString("base64url");
+  const id = normalizeTrack({ upstreamId, title: "Aria Math", artist: "C418" }).id;
+  const ranges: string[] = [];
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "api.qijieya.cn") {
+      assert.equal(url.searchParams.get("server"), "netease");
+      assert.equal(url.searchParams.get("type"), "url");
+      assert.equal(url.searchParams.get("id"), "416892104");
+      return new Response(null, { status: 302, headers: { Location: "https://m701.music.126.net/aria-math.flac" } });
+    }
+    assert.equal(url.hostname, "m701.music.126.net");
+    ranges.push(headers.get("Range") ?? "");
+    return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00]), {
+      status: 206,
+      headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-5/1000", "Accept-Ranges": "bytes" },
+    });
+  }) as typeof fetch;
+
+  try {
+    const response = await worker.fetch(
+      new Request("https://addon.example/audio/" + encodeURIComponent(id), { headers: { Range: "bytes=0-5" } }),
+      { MUZO_API_KEY: "test-muzo-key" },
+    );
+    assert.equal(response.status, 206);
+    assert.equal(response.headers.get("Content-Type"), "audio/flac");
+    assert.ok(ranges.includes("bytes=0-15"), "NetEase FLAC probe should run");
+    assert.ok(ranges.includes("bytes=0-5"), "client Range should reach the selected NetEase stream");
+  } finally { globalThis.fetch = originalFetch; }
+});
