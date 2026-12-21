@@ -71,15 +71,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     try {
       const stream = await this.providerStream(payload, quality, atmos);
       if (!stream) return null;
-      const selected = {
-        source: payload.source,
-        id: payload.id,
-        title: payload.title,
-        artist: payload.artist,
-        duration: payload.duration,
-        isrc: payload.isrc,
-      };
-      return { stream, upstreamId: this.encodePayload(selected) };
+      // Keep the original signed public-result identity all the way to /audio.
+      return { stream, upstreamId: trackId };
     } catch {
       return null;
     }
