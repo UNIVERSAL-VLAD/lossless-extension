@@ -165,7 +165,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const atmos = params.get("atmos") ?? "auto";
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
       const cached = searchCache.get(key);
-      if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
+      if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "no-store" });
       try {
         // Keep catalog search independent from playback resolution. A
         // temporary resolver outage must not remove a valid catalog result;
@@ -174,10 +174,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
-        return json({ tracks }, 200, { "Cache-Control": "public, max-age=30, s-maxage=300, stale-while-revalidate=600" });
+        return json({ tracks }, 200, { "Cache-Control": "no-store" });
       } catch (error) {
         const stale = searchCache.getStale(key);
-        if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "public, max-age=10, s-maxage=30, stale-while-revalidate=120" });
+        if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "no-store" });
         throw error;
       }
     });
@@ -384,7 +384,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // second time can return a different, expired, or empty URL.
         const stream = ticket
           ? { url: ticket, format: "flac" }
-          : await provider.getStream(upstreamId, quality, "auto");
+          : provider instanceof PrimaryFallbackProvider
+            ? (await provider.getStreamWithFallback(upstreamId, quality, "auto"))?.stream ?? null
+            : await provider.getStream(upstreamId, quality, "auto");
         if (!stream) throw notFound("track not available");
         const sourceUrl = new URL(stream.url);
         const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
