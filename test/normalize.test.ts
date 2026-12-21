@@ -113,4 +113,4 @@ test('search identity deduplicates root results with different fallback payloads
   const first = "primary1_" + Buffer.from(JSON.stringify({ source: "muzo", id: "uJLk7GSsW4o", title: "冷たいな", fallbacks: [] })).toString("base64url");
   const second = "primary1_" + Buffer.from(JSON.stringify({ source: "muzo", id: "uJLk7GSsW4o", title: "冷たいな", fallbacks: [{ source: "kuwo", id: "kw-1" }] })).toString("base64url");
   assert.equal(searchTrackIdentity({ upstreamId: first }), searchTrackIdentity({ upstreamId: second }));
-});
+});\ntest('Latin-only titles with parenthetical annotations are not expanded', () => {\n  assert.deepEqual(searchQueryVariants("You're cold (feat. Kasane Teto)"), ["You're cold (feat. Kasane Teto)"]);\n});

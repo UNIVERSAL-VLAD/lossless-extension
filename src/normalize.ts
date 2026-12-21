@@ -124,7 +124,7 @@ export function searchQueryVariants(query: string): string[] {
   return [...new Set(variants)].slice(0, 4);
 }
 
-/** Stable identity across root payloads whose fallback lists may differ. */
+function hasNativeScript(value: string): boolean {\n  const tokens = value.match(/[\\p{L}\\p{N}]+/gu) ?? [];\n  return tokens.some(token => /[^\\p{Script=Latin}\\p{M}\\p{N}]/u.test(token));\n}\n\n/** Stable identity across root payloads whose fallback lists may differ. */
 export function searchTrackIdentity(track: { upstreamId: string }): string {
   if (track.upstreamId.startsWith("primary1_")) {
     try {
