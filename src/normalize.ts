@@ -65,22 +65,25 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const nativeTokens = tokens.filter(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
-  const normalizedTokens = (nativeTokens.length ? nativeTokens : tokens).map(normalizeSearchText).filter(Boolean);
-  if (normalizedTokens.length === 0) return tracks;
-  // Echo may append artist/album/romanized metadata to its title query.
-  // Accept a partial title/artist hit instead of requiring every appended token.
-  const matches = tracks.flatMap((track, index) => {
+  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
+  const nativeTitle = query.normalize("NFKC").match(/[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]+/u)?.[0];
+  const primary = normalizeSearchText(nativeTitle ?? tokens[0] ?? "");
+  const normalizedTokens = (tokens.length ? tokens : [query]).map(normalizeSearchText).filter(Boolean);
+  if (!primary && normalizedTokens.length === 0) return tracks;
+  const ranked = tracks.map((track, index) => {
     const title = normalizeSearchText(track.title);
     const artist = normalizeSearchText(track.artist ?? "");
-    const combined = title + artist;
-    const matched = normalizedTokens.filter(token => combined.includes(token)).length;
-    const titleMatches = normalizedTokens.filter(token => title.includes(token)).length;
-    return matched > 0 && titleMatches > 0 ? [{ track, index, matched, titleMatches }] : [];
+    const titleMatches = primary && title.includes(primary);
+    const artistMatches = normalizedTokens.some(token => artist.includes(token));
+    const matchedTokens = normalizedTokens.filter(token => title.includes(token) || artist.includes(token)).length;
+    const titleRank = !titleMatches ? 0 : title === primary ? 4 : title.startsWith(primary) ? 3 : 2;
+    return { track, index, titleRank, matchedTokens, artistMatches };
   });
-  matches.sort((a, b) => b.titleMatches - a.titleMatches || b.matched - a.matched || a.index - b.index);
-  return matches.map(item => item.track);
+  const hasTitleMatch = ranked.some(item => item.titleRank > 0);
+  return ranked
+    .filter(item => item.titleRank > 0 || (!hasTitleMatch && item.artistMatches))
+    .sort((a, b) => b.titleRank - a.titleRank || b.matchedTokens - a.matchedTokens || a.index - b.index)
+    .map(item => item.track);
 }
 function normalizeSearchText(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
