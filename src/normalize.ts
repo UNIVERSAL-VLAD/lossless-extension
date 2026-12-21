@@ -98,6 +98,45 @@ function normalizeSearchText(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 }
 
+/** Echo may store native and translated titles for the same recording on different devices. */
+export function searchQueryVariants(query: string): string[] {
+  const original = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
+  if (!original || !hasNativeScript(original)) return original ? [original] : [];
+  const variants: string[] = [original];
+  const separator = /\s+[-–—|]\s+/u;
+  const split = separator.exec(original);
+  const titleSide = split ? original.slice(0, split.index) : original;
+  const base = titleSide.replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").replace(/\s+/gu, " ").trim();
+  if (base && base !== original) variants.push(base);
+  const annotations = [...original.matchAll(/[（(\[【]([^）)\]】]+)[）)\]】]/gu)]
+    .map(match => (match[1] ?? "").replace(/^\s*(?:feat(?:uring)?\.?|ft\.?|with|cu)\s*/iu, "").trim())
+    .filter(Boolean);
+  const extras = [...annotations];
+  if (split) {
+    const suffix = original.slice(split.index + split[0].length).replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").trim();
+    if (suffix && hasNativeScript(suffix)) extras.push(suffix);
+  }
+  const combined = [base, ...extras].filter(Boolean).join(" ").replace(/\s+/gu, " ").trim();
+  if (combined && combined !== original && !variants.includes(combined)) variants.push(combined);
+  for (const extra of extras) if (hasNativeScript(extra) && !variants.includes(extra)) variants.push(extra);
+  return [...new Set(variants)].slice(0, 4);
+}
+
+function hasNativeScript(value: string): boolean {
+  const tokens = value.match(/[\p{L}\p{N}]+/gu) ?? [];
+  return tokens.some(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
+}
+
+/** Stable identity across root payloads whose fallback lists may differ. */
+export function searchTrackIdentity(track: { upstreamId: string }): string {
+  if (track.upstreamId.startsWith("primary1_")) {
+    try {
+      const payload = JSON.parse(Buffer.from(track.upstreamId.slice(9), "base64url").toString("utf8")) as { source?: unknown; id?: unknown };
+      if (typeof payload.source === "string" && typeof payload.id === "string") return `${payload.source}:${payload.id}`;
+    } catch { /* Fall back to the opaque upstream ID. */ }
+  }
+  return track.upstreamId;
+}
 export function streamResponse(
   stream: QobuzStream,
   requested: Quality,
