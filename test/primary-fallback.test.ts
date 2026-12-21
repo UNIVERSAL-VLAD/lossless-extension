@@ -64,3 +64,30 @@ test("root playback does not fall back to a different title or artist", async ()
   const payload = JSON.parse(Buffer.from(first!.upstreamId.slice("primary1_".length), "base64url").toString("utf8"));
   assert.deepEqual(payload.fallbacks, []);
 });
+
+test("root search links C418 and Daniel Rosenfeld results as the same artist", async () => {
+  const provider = new PrimaryFallbackProvider(loadConfig({}));
+  const internals = provider as unknown as {
+    muzo: { search: () => Promise<any[]> };
+    kuwo: { search: () => Promise<any[]> };
+    kugou: { search: () => Promise<any[]> };
+    netease: { search: () => Promise<any[]> };
+    joox: { search: () => Promise<any[]> };
+  };
+  internals.muzo = {
+    search: async () => [{ upstreamId: "muzo:aria-math", title: "Aria Math", artist: "C418", duration: 234 }],
+  };
+  internals.kuwo = {
+    search: async () => [{ upstreamId: "kuwo:aria-math", title: "Aria Math", artist: "Daniel Rosenfeld", duration: 235 }],
+  };
+  internals.kugou = { search: async () => [] };
+  internals.netease = { search: async () => [] };
+  internals.joox = { search: async () => [] };
+
+  const results = await provider.search("Aria Math C418", "LOSSLESS", "auto");
+  assert.equal(results.length, 2);
+  const payload = JSON.parse(Buffer.from(results[0]!.upstreamId.slice("primary1_".length), "base64url").toString("utf8"));
+  assert.equal(payload.fallbacks.length, 1);
+  assert.equal(payload.fallbacks[0].source, "kuwo");
+  assert.equal(payload.fallbacks[0].artist, "Daniel Rosenfeld");
+});
