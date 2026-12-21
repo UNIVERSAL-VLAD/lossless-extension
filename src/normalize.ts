@@ -69,23 +69,18 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   const nativeTokens = tokens.filter(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
   const normalizedTokens = (nativeTokens.length ? nativeTokens : tokens).map(normalizeSearchText).filter(Boolean);
   if (normalizedTokens.length === 0) return tracks;
-  const matches = tracks.filter(track => {
+  // Echo may append artist/album/romanized metadata to its title query.
+  // Accept a partial title/artist hit instead of requiring every appended token.
+  const matches = tracks.flatMap((track, index) => {
     const title = normalizeSearchText(track.title);
     const artist = normalizeSearchText(track.artist ?? "");
     const combined = title + artist;
-    return normalizedTokens.every(token => combined.includes(token));
+    const matched = normalizedTokens.filter(token => combined.includes(token)).length;
+    const titleMatches = normalizedTokens.filter(token => title.includes(token)).length;
+    return matched > 0 && titleMatches > 0 ? [{ track, index, matched, titleMatches }] : [];
   });
-  return matches.sort((a, b) => {
-    const score = (track: T) => {
-      const title = normalizeSearchText(track.title);
-      const artist = normalizeSearchText(track.artist ?? "");
-      const exactTitle = normalizedTokens.length === 1 && title === normalizedTokens[0];
-      const allInTitle = normalizedTokens.every(token => title.includes(token));
-      const allInArtist = normalizedTokens.every(token => artist.includes(token));
-      return exactTitle ? 0 : allInTitle ? 1 : allInArtist ? 2 : 3;
-    };
-    return score(a) - score(b);
-  });
+  matches.sort((a, b) => b.titleMatches - a.titleMatches || b.matched - a.matched || a.index - b.index);
+  return matches.map(item => item.track);
 }
 function normalizeSearchText(value: string): string {
   return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
