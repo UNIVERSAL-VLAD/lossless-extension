@@ -222,15 +222,20 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       try {
         const rendition = streamResponse(stream, quality);
         if (provider instanceof MuzoProvider || provider instanceof KuwoProvider || provider instanceof KugouProvider ||
-            (provider instanceof PrimaryFallbackProvider && (provider.isMuzoTrack(playbackUpstreamId) || provider.isKuwoTrack(playbackUpstreamId) || provider.isKugouTrack(playbackUpstreamId)))) {
+            provider instanceof PrimaryFallbackProvider) {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(playbackId), request.url);
-          // Kuwo and Kugou resolver URLs can be short-lived or inconsistent across
-          // requests. Carry the exact verified URL in a signed short-lived ticket
-          // so /audio never resolves the provider a second time.
-          if (provider instanceof KuwoProvider || provider instanceof KugouProvider ||
-              (provider instanceof PrimaryFallbackProvider &&
-                (provider.isKuwoTrack(playbackUpstreamId) || provider.isKugouTrack(playbackUpstreamId)))) {
-            audioUrl.searchParams.set("ticket", createAudioTicket(rendition.url, playbackId, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1")));
+          // Root search results are indexed once by /search. Keep the exact candidate
+          // selected for this result through /audio instead of resolving the composite
+          // provider list a second time. Muzo retains its authenticated provider proxy.
+          const needsResolvedUrlTicket =
+            provider instanceof KuwoProvider || provider instanceof KugouProvider ||
+            (provider instanceof PrimaryFallbackProvider && !provider.isMuzoTrack(playbackUpstreamId));
+          if (needsResolvedUrlTicket) {
+            audioUrl.searchParams.set("ticket", createAudioTicket(
+              rendition.url,
+              playbackId,
+              config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
+            ));
           }
           return json({ ...rendition, url: audioUrl.toString() });
         }
@@ -383,13 +388,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isKugouTrack = provider instanceof KugouProvider ||
           (provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId));
         const isKuwoOrKugou = isKuwoTrack || isKugouTrack;
-        const isPrimaryNetease = provider instanceof PrimaryFallbackProvider && provider.isNeteaseTrack(upstreamId);
-        const usesResolvedUrlTicket = isKuwoOrKugou || isPrimaryNetease;
+        const isPrimaryResolvedTrack = provider instanceof PrimaryFallbackProvider && !provider.isMuzoTrack(upstreamId);
+        const usesResolvedUrlTicket = isKuwoOrKugou || isPrimaryResolvedTrack;
         const ticket = usesResolvedUrlTicket
           ? readAudioTicket(params.get("ticket"), id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1"))
           : undefined;
-        // Use the exact URL resolved by /stream for Kuwo and Kugou. Resolving a
-        // second time can return a different, expired, or empty URL.
+        // Use the exact URL resolved by /stream for every non-Muzo root candidate
+        // and for isolated Kuwo/Kugou. Never re-run provider selection in /audio.
         const stream = ticket
           ? { url: ticket, format: "flac" }
           : provider instanceof PrimaryFallbackProvider
@@ -403,8 +408,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
         const isPrimaryKugou = provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId);
         const isAllowedKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
+        const isAllowedResolvedPrimaryUrl = provider instanceof PrimaryFallbackProvider && !!ticket && isPublicHttpsAudioUrl(sourceUrl);
         if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
-            !(isAllowedKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl))))
+            !(isAllowedKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl)) && !isAllowedResolvedPrimaryUrl))
           throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
         const headers = new Headers({ "Accept-Encoding": "identity" });
