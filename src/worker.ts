@@ -244,8 +244,14 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           if (streamHost === monochromeHost || !(provider instanceof PrimaryFallbackProvider) || !isNetEaseCdn)
             return json(rendition);
 
-          const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(id), request.url);
-          audioUrl.searchParams.set("quality", quality.toLowerCase());
+          // Preserve the exact provider candidate selected by /stream. The original
+          // search ID may contain failed providers and must not be resolved again by /audio.
+          const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(playbackId), request.url);
+          audioUrl.searchParams.set("ticket", createAudioTicket(
+            rendition.url,
+            playbackId,
+            config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
+          ));
           return json({ ...rendition, url: audioUrl.toString() });
         }
         return json(rendition);
@@ -377,7 +383,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isKugouTrack = provider instanceof KugouProvider ||
           (provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId));
         const isKuwoOrKugou = isKuwoTrack || isKugouTrack;
-        const ticket = isKuwoOrKugou
+        const isPrimaryNetease = provider instanceof PrimaryFallbackProvider && provider.isNeteaseTrack(upstreamId);
+        const usesResolvedUrlTicket = isKuwoOrKugou || isPrimaryNetease;
+        const ticket = usesResolvedUrlTicket
           ? readAudioTicket(params.get("ticket"), id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1"))
           : undefined;
         // Use the exact URL resolved by /stream for Kuwo and Kugou. Resolving a

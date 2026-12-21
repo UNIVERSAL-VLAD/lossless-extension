@@ -856,3 +856,89 @@ test("root audio proxy resolves the exact NetEase fallback selected during playb
     assert.ok(ranges.includes("bytes=0-5"), "client Range should reach the selected NetEase stream");
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("root Echo playback keeps the exact NetEase fallback selected by /stream", async () => {
+  const originalFetch = globalThis.fetch;
+  const selectedPayload = {
+    source: "netease", id: "416892104", title: "Aria Math", artist: "C418", duration: 311,
+  };
+  const selectedUpstreamId = "primary1_" + Buffer.from(JSON.stringify(selectedPayload)).toString("base64url");
+  const originalPayload = {
+    source: "joox", id: "joox:joox-aria-math", title: "Aria Math", artist: "C418", duration: 311,
+    fallbacks: [selectedPayload],
+  };
+  const id = normalizeTrack({
+    upstreamId: "primary1_" + Buffer.from(JSON.stringify(originalPayload)).toString("base64url"),
+    title: "Aria Math", artist: "C418", duration: 311,
+  }).id;
+  let jooxResolutions = 0;
+  let neteaseResolutions = 0;
+  let probeRequests = 0;
+  let playerRange = "";
+
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    const headers = new Headers(init?.headers);
+    if (url.hostname === "music-api.gdstudio.xyz") {
+      jooxResolutions++;
+      assert.equal(url.searchParams.get("source"), "joox");
+      return Response.json({});
+    }
+    if (url.hostname === "api.qijieya.cn") {
+      neteaseResolutions++;
+      assert.equal(url.searchParams.get("server"), "netease");
+      assert.equal(url.searchParams.get("type"), "url");
+      assert.equal(url.searchParams.get("id"), selectedPayload.id);
+      return new Response(null, {
+        status: 302, headers: { Location: "https://m701.music.126.net/aria-math-selected.flac" },
+      });
+    }
+    if (url.hostname === "m701.music.126.net") {
+      const range = headers.get("Range") ?? "";
+      if (range === "bytes=0-15") {
+        probeRequests++;
+        return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00]), {
+          status: 206,
+          headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-5/1000000", "Accept-Ranges": "bytes" },
+        });
+      }
+      playerRange = range;
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206,
+        headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 100-103/1000000", "Accept-Ranges": "bytes" },
+      });
+    }
+    throw new Error("Unexpected playback request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const streamResponse = await worker.fetch(
+      new Request("https://addon.example/stream/" + encodeURIComponent(id) + "?quality=lossless"),
+      {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const rendition = await streamResponse.json() as { url: string; format: string };
+    assert.equal(rendition.format, "flac");
+    const audioUrl = new URL(rendition.url);
+    assert.match(audioUrl.pathname, /\/audio\//);
+    assert.ok(audioUrl.searchParams.has("ticket"), "NetEase fallback must carry the exact resolved URL ticket");
+    const audioId = decodeURIComponent(audioUrl.pathname.split("/").pop() ?? "");
+    const expectedId = normalizeTrack({
+      upstreamId: selectedUpstreamId, title: "Aria Math", artist: "C418", duration: 311,
+    }).id;
+    assert.equal(audioId, expectedId, "audio URL must identify the selected NetEase fallback, not the original JOOX result");
+
+    const countsAfterStream = { jooxResolutions, neteaseResolutions, probeRequests };
+    const audio = await worker.fetch(
+      new Request(rendition.url, { headers: { Range: "bytes=100-103" } }),
+      {},
+    );
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal(playerRange, "bytes=100-103");
+    assert.deepEqual({ jooxResolutions, neteaseResolutions, probeRequests }, countsAfterStream,
+      "the audio request must reuse the signed URL from /stream and must not resolve another provider");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
