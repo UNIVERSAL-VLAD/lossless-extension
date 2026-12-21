@@ -76,7 +76,8 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
     const artist = normalizeSearchText(track.artist ?? "");
     const combined = title + artist;
     const matched = normalizedTokens.filter(token => combined.includes(token)).length;
-    return matched > 0 ? [{ track, index, matched, titleMatches: normalizedTokens.filter(token => title.includes(token)).length }] : [];
+    const titleMatches = normalizedTokens.filter(token => title.includes(token)).length;
+    return matched > 0 && titleMatches > 0 ? [{ track, index, matched, titleMatches }] : [];
   });
   matches.sort((a, b) => b.titleMatches - a.titleMatches || b.matched - a.matched || a.index - b.index);
   return matches.map(item => item.track);
