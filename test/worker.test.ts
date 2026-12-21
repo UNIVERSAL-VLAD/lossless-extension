@@ -674,3 +674,81 @@ test("root Muzo audio Range requests do not repeat the FLAC probe", async () => 
     globalThis.fetch = originalFetch;
   }
 });
+
+
+test("Kugou audio proxy reuses the exact FLAC URL resolved by /stream", async () => {
+  const originalFetch = globalThis.fetch;
+  const resourceHash = "0123456789abcdef0123456789abcdef";
+  const sqhash = "abcdef0123456789abcdef0123456789";
+  const upstreamId = ["kugou", resourceHash, sqhash, "180", "123", "456"].join(":");
+  const id = normalizeTrack({ upstreamId, title: "Kugou ticket test", artist: "Test Artist", duration: 180 }).id;
+  const flac = new Uint8Array(42);
+  flac.set([0x66, 0x4c, 0x61, 0x43, 0x00, 0x00, 0x00, 0x22]);
+  const packed = (44100n << 44n) | (15n << 36n) | (44100n * 180n);
+  for (let i = 0; i < 8; i++) flac[18 + i] = Number((packed >> BigInt(56 - i * 8)) & 0xffn);
+  let resolverCalls = 0;
+  let resolverCallsAfterStream = -1;
+  let audioRange = "";
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.hostname === "yy.kxwa.top") {
+      resolverCalls++;
+      assert.equal(url.pathname, "/lx/api/");
+      assert.equal(url.searchParams.get("source"), "kg");
+      assert.equal(url.searchParams.get("songmid"), resourceHash);
+      return Response.json({ url: "https://cdn.kugou.com/test-track.flac" });
+    }
+    if (url.hostname === "cdn.kugou.com") {
+      const headers = new Headers(init?.headers);
+      const range = headers.get("Range") ?? "";
+      if (range === "bytes=0-41") {
+        return new Response(flac, {
+          status: 206,
+          headers: { "Content-Range": "bytes 0-41/10000000", "Content-Length": "42", "Content-Type": "audio/flac" },
+        });
+      }
+      audioRange = range;
+      return new Response(new Uint8Array([1, 2, 3, 4]), {
+        status: 206,
+        headers: {
+          "Content-Range": "bytes 100-103/10000000",
+          "Content-Length": "4",
+          "Content-Type": "audio/flac",
+          "Accept-Ranges": "bytes",
+        },
+      });
+    }
+    if (url.hostname === "musicapi.haitangw.net" || url.hostname === "music.haitangw.cc" ||
+        url.hostname === "cocodownloader.markqq.com" || url.hostname === "api.chksz.com" ||
+        url.hostname === "api.baka.plus") {
+      return new Response("not found", { status: 404 });
+    }
+    throw new Error("Unexpected Kugou request: " + url);
+  }) as typeof fetch;
+
+  try {
+    const streamResponse = await worker.fetch(
+      new Request("https://addon.example/t/stream/" + encodeURIComponent(id) + "?quality=lossless"),
+      {},
+    );
+    assert.equal(streamResponse.status, 200);
+    const rendition = await streamResponse.json() as { url: string; format: string };
+    assert.equal(rendition.format, "flac");
+    assert.match(rendition.url, /\/t\/audio\//);
+    assert.match(rendition.url, /ticket=/);
+    assert.ok(resolverCalls > 0, "Kugou resolver should run during /stream");
+    resolverCallsAfterStream = resolverCalls;
+
+    const audio = await worker.fetch(
+      new Request(rendition.url, { headers: { Range: "bytes=100-103" } }),
+      {},
+    );
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal(audio.headers.get("Content-Range"), "bytes 100-103/10000000");
+    assert.equal(audioRange, "bytes=100-103");
+    assert.equal(resolverCalls, resolverCallsAfterStream, "audio proxy must reuse the signed resolved URL instead of resolving Kugou again");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
