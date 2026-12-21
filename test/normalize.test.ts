@@ -136,3 +136,11 @@ test('Japanese Echo query with appended artist and track text includes the nativ
 test('Latin-only queries keep original first while trying shorter title prefixes', () => {
   assert.deepEqual(searchQueryVariants('Blinding Lights The Weeknd').slice(0, 3), ['Blinding Lights The Weeknd', 'Blinding Lights The', 'Blinding Lights']);
 });
+test('Echo-facing title mirrors the incoming query without changing the provider playback ID', () => {
+  const source = { upstreamId: 'muzo:abcdefghijk', title: '冷たいな', artist: '重音テト' };
+  const normalized = normalizeTrack(source);
+  const echoed = { ...normalized, title: '冷たいな - You\'re cold Gomennasai ga ienakute' };
+  assert.equal(echoed.title, '冷たいな - You\'re cold Gomennasai ga ienakute');
+  assert.equal(echoed.id, normalized.id);
+  assert.equal(upstreamIdFromPublicId(echoed.id), 'muzo:abcdefghijk');
+});

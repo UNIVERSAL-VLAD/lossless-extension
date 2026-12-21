@@ -65,8 +65,8 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
-  const nativeTokens = tokens.filter(token => /[^\\p{Script=Latin}\\p{M}\\p{N}]/u.test(token));
+  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const nativeTokens = tokens.filter(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
   const normalizedTokens = (nativeTokens.length ? nativeTokens : tokens).map(normalizeSearchText).filter(Boolean);
   if (normalizedTokens.length === 0) return tracks;
   const matches = tracks.filter(track => {
@@ -93,16 +93,16 @@ function normalizeSearchText(value: string): string {
 
 /** Echo may store native and translated titles for the same recording on different devices. */
 export function searchQueryVariants(query: string): string[] {
-  const original = query.normalize("NFKC").replace(/\\s+/gu, " ").trim();
+  const original = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
   if (!original) return [];
   const variants: string[] = [original];
-  const separator = /\\s+[-–—|]\\s+/u;
+  const separator = /\s+[-–—|]\s+/u;
   const split = separator.exec(original);
   if (split) {
-    const titleSide = original.slice(0, split.index).replace(/[（(\\[【][^）)\\]】]*[）)\\]】]/gu, " ").replace(/\\s+/gu, " ").trim();
+    const titleSide = original.slice(0, split.index).replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").replace(/\s+/gu, " ").trim();
     if (titleSide && titleSide !== original) variants.push(titleSide);
   }
-  const tokens = original.match(/[\\p{L}\\p{N}]+/gu) ?? [];
+  const tokens = original.match(/[\p{L}\p{N}]+/gu) ?? [];
   // Echo appends artist, album, or translated-title metadata to the song title.
   // Try progressively shorter leading phrases; the result filter verifies them.
   const trimCounts = [...new Set([1, 2, 3, tokens.length - 1])].filter(count => count > 0 && count < tokens.length);
@@ -111,7 +111,7 @@ export function searchQueryVariants(query: string): string[] {
     if (candidate && !variants.includes(candidate)) variants.push(candidate);
   }
   if (hasNativeScript(original)) {
-    const firstNative = original.match(/[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]+/u)?.[0];
+    const firstNative = original.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
     if (firstNative && !variants.includes(firstNative)) variants.push(firstNative);
   }
   return [...new Set(variants)].slice(0, 5);

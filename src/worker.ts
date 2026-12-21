@@ -184,7 +184,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           seen.add(identity);
           return true;
         }).flatMap(track => {
-          try { return [normalizeTrack(track)]; } catch { return []; }
+          try {\n            const normalized = normalizeTrack(track);\n            // Echo may send a translated/annotated library title that differs from\n            // the provider catalog title. Keep the provider ID for exact playback,\n            // but echo the requested metadata back so Echo can match its own item.\n            return [{ ...normalized, title: query }];\n          } catch { return []; }
         });
         searchCache.set(key, tracks);
         return json({ tracks }, 200, { "Cache-Control": "no-store" });
