@@ -10,6 +10,20 @@ test("filters Japanese queries while ignoring Latin annotations", () => {
   assert.deepEqual(filterRelevantSearchResults("遭難 (Distress)", tracks), [tracks[0]]);
 });
 
+test("filters broad catalog noise for mixed Japanese and Latin queries", () => {
+  const tracks = [
+    { title: "Cold Night, War", artist: "Muzo Artist" },
+    { title: "Cold 「冷えた」", artist: "You4Euphoria" },
+    { title: "You're Cold", artist: "헤이즈 (Heize)" },
+    { title: "冷たいな", artist: "ごめんなさいが言えなくて..." },
+    { title: "冷たい肌触り", artist: "Silentdream" },
+  ];
+  assert.deepEqual(
+    filterRelevantSearchResults("冷たいな - You're cold", tracks),
+    [tracks[3]],
+  );
+});
+
 test("supports Cyrillic queries", () => {
   const tracks = [
     { title: "Звезда по имени Солнце", artist: "Кино" },
