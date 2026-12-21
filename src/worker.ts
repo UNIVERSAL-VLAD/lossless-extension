@@ -194,8 +194,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               : [{ ...normalized, title: query }];
           } catch { return []; }
         });
-        searchCache.set(key, tracks);
-        return json({ tracks }, 200, { "Cache-Control": "no-store" });
+        const responseTracks = provider instanceof PrimaryFallbackProvider ? tracks.slice(0, 1) : tracks;
+        searchCache.set(key, responseTracks);
+        return json({ tracks: responseTracks }, 200, { "Cache-Control": "no-store" });
       } catch (error) {
         const stale = searchCache.getStale(key);
         if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "no-store" });
