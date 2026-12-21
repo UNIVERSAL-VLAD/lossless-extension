@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { filterRelevantSearchResults, normalizeTrack, streamResponse, upstreamIdFromPublicId } from '../src/normalize.js';
+import { filterRelevantSearchResults, normalizeTrack, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from '../src/normalize.js';
 import { TtlCache } from '../src/cache.js';
 
 test('normalizes a track to an opaque stable id', () => {
@@ -91,4 +91,26 @@ test('mixed Japanese and romanized queries match the native title portion', () =
   assert.deepEqual(filterRelevantSearchResults('遭難 (Distress)', tracks), [tracks[0]]);
   assert.deepEqual(filterRelevantSearchResults('ビビデバ - BIBIDIBA', tracks), [tracks[1]]);
   assert.deepEqual(filterRelevantSearchResults('プレイバック - Playback', tracks), [tracks[2]]);
+});
+
+test('native-script Echo title variants converge on the same core search query', () => {
+  const desktop = searchQueryVariants("冷たいな - You're cold (feat. Kasane Teto)");
+  const phone = searchQueryVariants("冷たいな (cu 重音テト)");
+  assert.ok(desktop.includes("冷たいな"));
+  assert.ok(phone.includes("冷たいな"));
+  assert.ok(desktop.some(value => value.startsWith("冷たいな ")));
+  assert.ok(phone.some(value => value.startsWith("冷たいな ")));
+});
+
+test('native-script variants do not broaden into Latin-only annotation searches', () => {
+  const variants = searchQueryVariants("遭難 (Distress)");
+  assert.equal(variants[0], "遭難 (Distress)");
+  assert.ok(variants.includes("遭難"));
+  assert.ok(!variants.includes("Distress"));
+});
+
+test('search identity deduplicates root results with different fallback payloads', () => {
+  const first = "primary1_" + Buffer.from(JSON.stringify({ source: "muzo", id: "uJLk7GSsW4o", title: "冷たいな", fallbacks: [] })).toString("base64url");
+  const second = "primary1_" + Buffer.from(JSON.stringify({ source: "muzo", id: "uJLk7GSsW4o", title: "冷たいな", fallbacks: [{ source: "kuwo", id: "kw-1" }] })).toString("base64url");
+  assert.equal(searchTrackIdentity({ upstreamId: first }), searchTrackIdentity({ upstreamId: second }));
 });

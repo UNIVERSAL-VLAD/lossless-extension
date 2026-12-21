@@ -3,7 +3,7 @@ import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { filterRelevantSearchResults, normalizeTrack, publicId, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { filterRelevantSearchResults, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
@@ -170,7 +170,20 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // Keep catalog search independent from playback resolution. A
         // temporary resolver outage must not remove a valid catalog result;
         // /stream reports playback availability when Echo actually requests it.
-        const tracks = filterRelevantSearchResults(query, await provider.search(query, quality, atmos)).flatMap(track => {
+        // Echo backups can store translated and native-script titles for one video ID.
+        // Search the exact title first, then native-script variants, and deduplicate by source ID.
+        const variants = searchQueryVariants(query);
+        const batches = await Promise.all(variants.map(async variant => {
+          try { return filterRelevantSearchResults(variant, await provider.search(variant, quality, atmos)); }
+          catch { return []; }
+        }));
+        const seen = new Set<string>();
+        const tracks = batches.flat().filter(track => {
+          const identity = searchTrackIdentity(track);
+          if (seen.has(identity)) return false;
+          seen.add(identity);
+          return true;
+        }).flatMap(track => {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
         searchCache.set(key, tracks);
