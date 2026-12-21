@@ -419,8 +419,17 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const upstreamType = upstreamResponse.headers.get("Content-Type");
         const fallbackType = stream.format === "mp3" ? "audio/mpeg" :
           stream.format === "aac" ? "audio/aac" : stream.format === "m4a" ? "audio/mp4" : "audio/flac";
+        // Kugou's resolver URL is accepted only after inspectFlac verifies the
+        // actual fLaC signature and STREAMINFO. Some CDN mirrors nevertheless
+        // label those bytes as audio/mpeg. Echo's native player trusts MIME
+        // types (and we send nosniff), so forwarding that stale header makes
+        // valid FLAC appear unsupported and triggers its Opus fallback.
+        const isVerifiedKugouFlac = (provider instanceof KugouProvider || isPrimaryKugou) && stream.format === "flac";
+        const responseContentType = isVerifiedKugouFlac
+          ? "audio/flac"
+          : upstreamType?.toLowerCase().startsWith("audio/") ? upstreamType : fallbackType;
         const responseHeaders = new Headers({
-          "Content-Type": upstreamType?.toLowerCase().startsWith("audio/") ? upstreamType : fallbackType,
+          "Content-Type": responseContentType,
           "X-Content-Type-Options": "nosniff",
           "Accept-Ranges": upstreamResponse.headers.get("Accept-Ranges") ?? "bytes",
           "Access-Control-Allow-Origin": "*",

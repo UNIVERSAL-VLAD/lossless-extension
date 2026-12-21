@@ -713,7 +713,7 @@ test("Kugou audio proxy reuses the exact FLAC URL resolved by /stream", async ()
         headers: {
           "Content-Range": "bytes 100-103/10000000",
           "Content-Length": "4",
-          "Content-Type": "audio/flac",
+          "Content-Type": "audio/mpeg", // Deliberately incorrect CDN MIME; bytes were FLAC-probed.
           "Accept-Ranges": "bytes",
         },
       });
@@ -786,7 +786,7 @@ test("root Echo route reuses the resolved Kugou FLAC URL for Range playback", as
       audioRange = range;
       return new Response(new Uint8Array([1, 2, 3, 4]), {
         status: 206,
-        headers: { "Content-Range": "bytes 100-103/10000000", "Content-Length": "4", "Content-Type": "audio/flac", "Accept-Ranges": "bytes" },
+        headers: { "Content-Range": "bytes 100-103/10000000", "Content-Length": "4", "Content-Type": "audio/mpeg", "Accept-Ranges": "bytes" },
       });
     }
     if (url.hostname === "musicapi.haitangw.net" || url.hostname === "music.haitangw.cc" ||
