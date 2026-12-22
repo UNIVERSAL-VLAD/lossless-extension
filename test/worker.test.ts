@@ -964,7 +964,7 @@ test("root JOOX result keeps its browser-selected track and exact stream through
       audioRange = new Headers(init?.headers).get("Range") ?? "";
       return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 1, 2, 3, 4]), {
         status: 206,
-        headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-7/1000000", "Accept-Ranges": "bytes" },
+        headers: { "Content-Type": "audio/mpeg", "Content-Range": "bytes 0-7/1000000", "Accept-Ranges": "bytes" },
       });
     }
     if (url.hostname === "api.qijieya.cn") {
