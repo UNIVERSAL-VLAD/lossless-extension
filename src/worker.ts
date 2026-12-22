@@ -15,13 +15,17 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality, PublicTrack } fro
 
 export interface Env extends Environment {}
 
-function createAudioTicket(url: string, trackId: string, secret: string): string {
-  const payload = Buffer.from(JSON.stringify({ url, trackId, expiresAt: Date.now() + 90_000 })).toString("base64url");
+// Players keep requesting ranges for as long as the song plays or stays paused.
+const AUDIO_TICKET_TTL_MS = 2 * 60 * 60_000;
+const MAX_ROOT_RESULTS = 10;
+
+function createAudioTicket(url: string, format: string, trackId: string, secret: string): string {
+  const payload = Buffer.from(JSON.stringify({ url, format, trackId, expiresAt: Date.now() + AUDIO_TICKET_TTL_MS })).toString("base64url");
   const signature = requireHmac(payload, secret);
   return payload + "." + signature;
 }
 
-function readAudioTicket(ticket: string | null, trackId: string, secret: string): string | undefined {
+function readAudioTicket(ticket: string | null, trackId: string, secret: string): { url: string; format: string } | undefined {
   if (!ticket) return undefined;
   const [payload, signature, extra] = ticket.split(".");
   if (!payload || !signature || extra !== undefined) return undefined;
@@ -30,11 +34,12 @@ function readAudioTicket(ticket: string | null, trackId: string, secret: string)
   const b = Buffer.from(expected);
   if (a.length !== b.length || !timingSafeStringEqual(a, b)) return undefined;
   try {
-    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { url?: unknown; trackId?: unknown; expiresAt?: unknown };
+    const data = JSON.parse(Buffer.from(payload, "base64url").toString("utf8")) as { url?: unknown; format?: unknown; trackId?: unknown; expiresAt?: unknown };
     if (data.trackId !== trackId || typeof data.expiresAt !== "number" || data.expiresAt < Date.now() ||
         typeof data.url !== "string") return undefined;
     const url = new URL(data.url);
-    return url.protocol === "https:" && isPublicHttpsAudioUrl(url) ? url.toString() : undefined;
+    return url.protocol === "https:" && isPublicHttpsAudioUrl(url)
+      ? { url: url.toString(), format: typeof data.format === "string" ? data.format : "flac" } : undefined;
   } catch { return undefined; }
 }
 
@@ -54,7 +59,7 @@ function timingSafeStringEqual(a: Uint8Array, b: Uint8Array): boolean {
 type Handler = (query: URLSearchParams, params: string[], request: Request) => Promise<Response>;
 interface Route { pattern: RegExp; handler: Handler; }
 
-let cachedRoutes: Route[] | undefined;
+let cachedRoutes: { key: string; routes: Route[] } | undefined;
 
 const manifests = {
   root: { id: "com.echomusic.lossless", name: "Lossless", version: "1.0.0" },
@@ -217,7 +222,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // Accept raw numeric NetEase IDs for direct diagnostics, while preserving
         // signature validation for the public IDs returned by the search endpoint.
         const isNumericNetEaseId = /^\d{1,20}$/.test(id);
-        if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        if (!isNumericNetEaseId && !/^qobuz_[A-Za-z0-9_-]{10,8192}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_stream_id" });
         const upstreamId = isNumericNetEaseId ? id : upstreamIdFromPublicId(id);
         if (!upstreamId)
@@ -231,15 +236,15 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const quality = parseQuality(params.get("quality") ?? undefined);
       const atmos = params.get("atmos") ?? "auto";
       const id = decodeURIComponent(rawId ?? "");
-      if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
+      if (!/^qobuz_[A-Za-z0-9_-]{10,8192}$/.test(id)) throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "stream_id" });
       const upstreamId = upstreamIdFromPublicId(id);
       if (!upstreamId) throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "stream_id" });
       let stream: QobuzStream | null;
       let playbackUpstreamId = upstreamId;
       if (provider instanceof PrimaryFallbackProvider) {
-        // Echo must play the exact provider candidate represented by the selected
-        // browser row. Do not silently switch to a cross-provider fallback recording.
-        const resolved = await provider.getSelectedStream(upstreamId, quality, atmos);
+        // Play the selected row's own source first. Its fallbacks are limited to
+        // the same recording on another provider (see sameRecording).
+        const resolved = await provider.getStreamWithFallback(upstreamId, quality, atmos);
         if (!resolved) throw notFound("selected search result is not playable");
         stream = resolved.stream;
         playbackUpstreamId = resolved.upstreamId;
@@ -264,10 +269,12 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           if (needsResolvedUrlTicket) {
             audioUrl.searchParams.set("ticket", createAudioTicket(
               rendition.url,
+              rendition.format ?? "flac",
               playbackId,
               config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
             ));
           }
+          if (quality !== "LOSSLESS") audioUrl.searchParams.set("quality", quality.toLowerCase());
           return json({ ...rendition, url: audioUrl.toString() });
         }
         if (provider instanceof MonochromeProvider) {
@@ -285,6 +292,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           const audioUrl = new URL(prefix + "/audio/" + encodeURIComponent(playbackId), request.url);
           audioUrl.searchParams.set("ticket", createAudioTicket(
             rendition.url,
+            rendition.format ?? "flac",
             playbackId,
             config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
           ));
@@ -300,7 +308,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       // The isolated Muzo addon can use its authenticated audio proxy directly.
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (_params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
-        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        if (!/^qobuz_[A-Za-z0-9_-]{10,8192}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "muzo_audio_id" });
         const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId || !upstreamId.startsWith("muzo:"))
@@ -314,7 +322,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       // Read-only diagnostic: probe two tiny byte ranges and never expose the signed upstream URL.
       get(new RegExp("^" + prefix + "/debug/monochrome/([^/]+)$"), async (_params, [rawId]) => {
         const id = decodeURIComponent(rawId ?? "");
-        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        if (!/^qobuz_[A-Za-z0-9_-]{10,8192}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "debug_audio_id" });
         const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId)
@@ -402,21 +410,18 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 
       get(new RegExp("^" + prefix + "/audio/([^/]+)$"), async (params, [rawId], request) => {
         const id = decodeURIComponent(rawId ?? "");
-        if (!/^qobuz_[A-Za-z0-9_-]{10,2048}$/.test(id))
+        if (!/^qobuz_[A-Za-z0-9_-]{10,8192}$/.test(id))
           throw new AppError(404, "Track ID format is invalid", true, "TRACK_ID_INVALID", { stage: "audio_id" });
         const upstreamId = upstreamIdFromPublicId(id);
         if (!upstreamId)
           throw new AppError(404, "Track ID signature is invalid or expired", true, "TRACK_ID_SIGNATURE_INVALID", { stage: "audio_id" });
 
-        // Root Muzo audio must use the exact FLAC URL selected and probed by /stream.
-        // Re-resolving by Muzo ID here can return a different rendition.
+        // Muzo re-resolves the same track itself when the ticket's URL has expired.
         if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId)) {
           const resolvedUrl = readAudioTicket(
             params.get("ticket"), id, config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
           );
-          if (!resolvedUrl)
-            throw new AppError(403, "Resolved Muzo audio ticket is missing or invalid", true, "AUDIO_TICKET_INVALID", { stage: "muzo_audio_ticket" });
-          return provider.fetchMuzoAudio(upstreamId, request, resolvedUrl);
+          return provider.fetchMuzoAudio(upstreamId, request, resolvedUrl?.url);
         }
 
         const quality = parseQuality(params.get("quality") ?? undefined);
@@ -432,42 +437,52 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           : undefined;
         // Use the exact URL resolved by /stream for every non-Muzo root candidate
         // and for isolated Kuwo/Kugou. Never re-run provider selection in /audio.
-        const stream = ticket
-          ? { url: ticket, format: "flac" }
-          : provider instanceof PrimaryFallbackProvider
-            ? (await provider.getStreamWithFallback(upstreamId, quality, "auto"))?.stream ?? null
-            : await provider.getStream(upstreamId, quality, "auto");
-        if (!stream) throw notFound("track not available");
-        const sourceUrl = new URL(stream.url);
-        const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
-        const isMonochromeHost = sourceUrl.hostname === configuredHost;
-        const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
-        const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
-        const isPrimaryKugou = provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId);
-        const isAllowedKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
-        const isAllowedResolvedPrimaryUrl = provider instanceof PrimaryFallbackProvider && !!ticket && isPublicHttpsAudioUrl(sourceUrl);
-        if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
-            !(isAllowedKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl)) && !isAllowedResolvedPrimaryUrl))
-          throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
+        const resolveAgain = async (): Promise<QobuzStream | null> => provider instanceof PrimaryFallbackProvider
+          ? (await provider.getSelectedStream(upstreamId, quality, "auto"))?.stream ?? null
+          : provider.getStream(upstreamId, quality, "auto");
+        const openStream = async (stream: QobuzStream): Promise<Response> => {
+          const sourceUrl = new URL(stream.url);
+          const configuredHost = new URL(config.monochromeBaseUrl ?? "https://tracks.monochrome.st").hostname;
+          const isMonochromeHost = sourceUrl.hostname === configuredHost;
+          const isNetEaseCdn = sourceUrl.hostname === "music.126.net" || sourceUrl.hostname.endsWith(".music.126.net");
+          const isPrimaryKuwo = provider instanceof PrimaryFallbackProvider && provider.isKuwoTrack(upstreamId);
+          const isPrimaryKugou = provider instanceof PrimaryFallbackProvider && provider.isKugouTrack(upstreamId);
+          const isAllowedKuwoOrKugou = provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou;
+          const isAllowedResolvedPrimaryUrl = provider instanceof PrimaryFallbackProvider && isPublicHttpsAudioUrl(sourceUrl);
+          if (sourceUrl.protocol !== "https:" || (!isMonochromeHost && !(provider instanceof PrimaryFallbackProvider && isNetEaseCdn) &&
+              !(isAllowedKuwoOrKugou && isPublicHttpsAudioUrl(sourceUrl)) && !isAllowedResolvedPrimaryUrl))
+            throw new AppError(502, "Provider returned an unexpected audio host", true, "AUDIO_HOST_INVALID", { stage: "audio_proxy" });
 
-        const headers = new Headers({ "Accept-Encoding": "identity" });
-        const range = request.headers.get("Range");
-        if (range) headers.set("Range", range);
-        if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) {
-          headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
-          if (provider instanceof KugouProvider || isPrimaryKugou) {
-            headers.set("Referer", "https://www.kugou.com/");
-            headers.set("Origin", "https://www.kugou.com");
+          const headers = new Headers({ "Accept-Encoding": "identity" });
+          const range = request.headers.get("Range");
+          if (range) headers.set("Range", range);
+          if (provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) {
+            headers.set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36");
+            if (provider instanceof KugouProvider || isPrimaryKugou) {
+              headers.set("Referer", "https://www.kugou.com/");
+              headers.set("Origin", "https://www.kugou.com");
+            }
           }
-        }
-        const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
-        if ((provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) &&
-            upstreamResponse.url && !isPublicHttpsAudioUrl(new URL(upstreamResponse.url))) {
+          const upstreamResponse = await fetch(sourceUrl, { method: request.method, headers, redirect: "follow" });
+          if ((provider instanceof KuwoProvider || provider instanceof KugouProvider || isPrimaryKuwo || isPrimaryKugou) &&
+              upstreamResponse.url && !isPublicHttpsAudioUrl(new URL(upstreamResponse.url))) {
+            await upstreamResponse.body?.cancel();
+            throw new AppError(502, "Provider redirected to an unsafe audio host", true, "AUDIO_REDIRECT_INVALID", { stage: "audio_proxy" });
+          }
+          return upstreamResponse;
+        };
+        let stream: QobuzStream | null = ticket ?? await resolveAgain();
+        if (!stream) throw notFound("track not available");
+        let upstreamResponse = await openStream(stream);
+        if (ticket && [401, 403, 404, 410].includes(upstreamResponse.status)) {
+          // The signed CDN URL expired: renew it for the same track and provider.
           await upstreamResponse.body?.cancel();
-          throw new AppError(502, "Provider redirected to an unsafe audio host", true, "AUDIO_REDIRECT_INVALID", { stage: "audio_proxy" });
+          stream = await resolveAgain();
+          if (!stream) throw notFound("track not available");
+          upstreamResponse = await openStream(stream);
         }
         if (!upstreamResponse.ok && upstreamResponse.status !== 206)
-          return json({ error: "Monochrome audio request failed", upstreamStatus: upstreamResponse.status }, 502);
+          return json({ error: "Provider audio request failed", upstreamStatus: upstreamResponse.status }, 502);
 
         const upstreamType = upstreamResponse.headers.get("Content-Type");
         const fallbackType = stream.format === "mp3" ? "audio/mpeg" :
@@ -532,8 +547,9 @@ export default {
     try {
       const config = loadConfig(env);
       const url = new URL(request.url);
-      cachedRoutes ??= createRoutes(config);
-      for (const route of cachedRoutes) {
+      const key = JSON.stringify(config);
+      if (cachedRoutes?.key !== key) cachedRoutes = { key, routes: createRoutes(config) };
+      for (const route of cachedRoutes.routes) {
         const match = route.pattern.exec(url.pathname);
         if (match) {
           const response = await route.handler(url.searchParams, match.slice(1), request);
