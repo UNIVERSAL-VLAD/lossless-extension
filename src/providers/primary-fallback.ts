@@ -43,8 +43,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   /** Every provider's rows in a fixed provider order, without fallback links. */
-  async searchCatalogs(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    const sources = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
+  async searchCatalogs(query: string, quality: Quality, atmos: string, useMuzo = true): Promise<QobuzTrack[]> {
+    const sources = useMuzo ? ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const : ['kuwo', 'kugou', 'netease', 'joox'] as const;
     const results = await Promise.allSettled(sources.map(async source => this[source].search(query, quality, atmos)));
     // A quota or outage at one provider is otherwise invisible in the logs.
     results.forEach((result, index) => {

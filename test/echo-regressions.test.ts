@@ -241,3 +241,22 @@ test("covers that repeat the translated title do not outrank the original", () =
     assert.equal(filterRelevantSearchResults(query, tracks)[0]?.artist, "星街すいせい", query);
   assert.equal(filterRelevantSearchResults("ビビデバ 化步", tracks)[0]?.artist, "化步");
 });
+
+test("Muzo is called once per search and left alone after a quota error", async () => {
+  const env = { MUZO_API_KEY: "quota" };
+  let calls = 0;
+  let limited = false;
+  const handler = catalogs({ kugou: [kugouRow("寂句", "読谷あかね")] });
+  const search = (query: string) => worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent(query)), env);
+  await withFetch((url, init) => {
+    if (url.hostname === "data.kouzu.in") { calls++; if (limited) return new Response("", { status: 429 }); }
+    return handler(url, init);
+  }, async () => {
+    await search("no such title anywhere");
+    assert.equal(calls, 1);
+    limited = true;
+    for (const query of ["寂句 - JACK-UP Yomitan Akane", "JACK-UP 寂句", "寂句"])
+      assert.equal(((await (await search(query)).json()) as any).tracks[0].provider, "Kugou");
+    assert.equal(calls, 2, "only the call that received the 429 reaches Muzo");
+  });
+});

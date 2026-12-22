@@ -182,10 +182,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const found: QobuzTrack[] = [];
         let failure: unknown;
         let answered = false;
-        for (const variant of searchQueryVariants(query).slice(0, 3)) {
+        for (const [round, variant] of searchQueryVariants(query).slice(0, 3).entries()) {
           try {
             const batch = provider instanceof PrimaryFallbackProvider
-              ? await provider.searchCatalogs(variant, quality, atmos)
+              ? // Muzo has a small daily quota, so only the full query is sent to it.
+              await provider.searchCatalogs(variant, quality, atmos, round === 0)
               : await provider.search(variant, quality, atmos);
             answered = true;
             for (const track of batch) {

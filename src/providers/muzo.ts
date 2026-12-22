@@ -1,6 +1,7 @@
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const ROOT = 'https://data.kouzu.in/api/v1';
+const QUOTA_PAUSE_MS = 10 * 60_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -8,6 +9,8 @@ type LosslessLookup = { format?: unknown; url?: unknown; urls?: unknown };
 
 export class MuzoProvider implements QobuzProvider {
   private readonly resolvedFlac = new Map<string, { url: string; expiresAt: number }>();
+
+  private quotaPausedUntil = 0;
 
   constructor(private readonly apiKey?: string) {}
 
@@ -180,9 +183,15 @@ export class MuzoProvider implements QobuzProvider {
     return this.apiKey.trim();
   }
   private async request(url: URL): Promise<unknown> {
+    if (this.quotaPausedUntil > Date.now()) throw new Error('MUZO_QUOTA_PAUSED');
     const response = await fetch(url, { headers: { 'X-API-Key': this.key(), accept: 'application/json' },
       signal: AbortSignal.timeout(12000) });
-    if (!response.ok) throw new Error('MUZO_API_HTTP_' + response.status);
+    if (!response.ok) {
+      // Out of quota: stop asking for a while instead of repeating refused calls.
+      if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
+      await response.body?.cancel();
+      throw new Error('MUZO_API_HTTP_' + response.status);
+    }
     return response.json();
   }
 }
