@@ -230,3 +230,14 @@ test("an MP3 chosen for a low quality request is labelled as MP3 through /audio"
     assert.equal((await worker.fetch(new Request(stream.url), {})).headers.get("Content-Type"), "audio/mpeg");
   });
 });
+
+test("covers that repeat the translated title do not outrank the original", () => {
+  // Order and metadata as returned by the live catalogs on 2026-12-22.
+  const tracks = [
+    { title: "ビビデバ", artist: "星街すいせい" }, { title: "ビビデバ (feat. 初音ミク)", artist: "タカオカミズキ、初音ミク" },
+    { title: "ビビデバ（BIBBIDIBA）", artist: "鈴木ゆいこ" }, { title: "ビビデバ (BIBBIDIBA)", artist: "化步" },
+  ];
+  for (const query of ["BIBBIDIBA ビビデバ", "ビビデバ - BIBBIDIBA Hoshimachi Suisei"])
+    assert.equal(filterRelevantSearchResults(query, tracks)[0]?.artist, "星街すいせい", query);
+  assert.equal(filterRelevantSearchResults("ビビデバ 化步", tracks)[0]?.artist, "化步");
+});

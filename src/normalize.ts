@@ -151,7 +151,10 @@ function rankSearchResults<T extends { title: string; artist?: string }>(query: 
     .filter(item => item.rank > 1 || best === 1)
     .filter(item => primary || best < 5 || item.rank > 2)
     .sort((a, b) => b.rank - a.rank || Number(b.artistMatches) - Number(a.artistMatches) ||
-      Number(a.otherVersion) - Number(b.otherVersion) || b.coverage - a.coverage || a.index - b.index);
+      Number(a.otherVersion) - Number(b.otherVersion) ||
+      // Covers often repeat the translated title that Echo appends, so for a
+      // native title that overlap says nothing about being the original.
+      (primary ? 0 : b.coverage - a.coverage) || a.index - b.index);
 }
 
 /**

@@ -46,6 +46,11 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   async searchCatalogs(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
     const sources = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
     const results = await Promise.allSettled(sources.map(async source => this[source].search(query, quality, atmos)));
+    // A quota or outage at one provider is otherwise invisible in the logs.
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
+        provider: sources[index], message: result.reason instanceof Error ? result.reason.message : String(result.reason) }));
+    });
     if (results.every(result => result.status === 'rejected')) throw new Error('ALL_PROVIDERS_FAILED');
     return results.flatMap((result, index) => result.status === 'fulfilled'
       ? result.value.map(track => this.wrapTrack(track, sources[index]!, [])) : []);
