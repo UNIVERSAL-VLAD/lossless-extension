@@ -102,6 +102,11 @@ test('native-script Echo title variants converge on the same core search query',
   assert.ok(phone.some(value => value.startsWith("冷たいな ")));
 });
 
+test('native-script title fallback is tried before broad metadata truncation', () => {
+  const variants = searchQueryVariants('冷たいな (cu 重音テト) ごめんなさいが言えなくて');
+  assert.equal(variants[1], '冷たいな');
+});
+
 test('native-script variants do not broaden into Latin-only annotation searches', () => {
   const variants = searchQueryVariants("遭難 (Distress)");
   assert.equal(variants[0], "遭難 (Distress)");
