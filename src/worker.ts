@@ -11,7 +11,7 @@ import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
 import { KuwoProvider } from "./providers/kuwo.js";
 import { KugouProvider } from "./providers/kugou.js";
-import type { QobuzProvider, QobuzStream, Quality, PublicTrack } from "./types.js";
+import type { QobuzProvider, QobuzStream, QobuzTrack, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
 
@@ -172,27 +172,33 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // /stream reports playback availability when Echo actually requests it.
         // Echo backups can store translated and native-script titles for one video ID.
         // Search the exact title first, then native-script variants, and deduplicate by source ID.
-        const variants = searchQueryVariants(query);
-        const batches = await Promise.all(variants.map(async variant => {
-          try { return await provider.search(variant, quality, atmos); }
-          catch { return []; }
-        }));
+        // A normal search should need only one provider round. Keep a small number
+        // of fallbacks for Echo queries that append artist/translated metadata, and
+        // try them sequentially instead of fanning out up to 25 catalog requests.
+        const variants = searchQueryVariants(query).slice(0, 3);
         const seen = new Set<string>();
-        const uniqueTracks = batches.flat().filter(track => {
-          const identity = searchTrackIdentity(track);
-          if (seen.has(identity)) return false;
-          seen.add(identity);
-          return true;
-        });
+        const uniqueTracks: QobuzTrack[] = [];
+        for (const variant of variants) {
+          let batch: QobuzTrack[] = [];
+          try { batch = await provider.search(variant, quality, atmos); }
+          catch { /* Continue with the next narrower title variant. */ }
+          for (const track of batch) {
+            const identity = searchTrackIdentity(track);
+            if (seen.has(identity)) continue;
+            seen.add(identity);
+            uniqueTracks.push(track);
+          }
+          if (filterRelevantSearchResults(query, uniqueTracks).length > 0) break;
+        }
         const tracks = filterRelevantSearchResults(query, uniqueTracks).flatMap(track => {
           try {
             const normalized = normalizeTrack(track);
             // Echo may send a translated/annotated library title that differs from
             // the provider catalog title. Keep the provider ID for exact playback,
             // but echo the requested metadata back so Echo can match its own item.
-            return provider instanceof PrimaryFallbackProvider
-              ? [{ ...normalized, title: query, artist: undefined, album: undefined, duration: undefined, isrc: undefined, artworkURL: undefined }]
-              : [{ ...normalized, title: query }];
+            // Keep the requested title for Echo matching, but preserve provider
+            // metadata (artist, album, duration, ISRC, and especially album art).
+            return [{ ...normalized, title: query }];
           } catch { return []; }
         });
         const responseTracks = provider instanceof PrimaryFallbackProvider ? tracks.slice(0, 1) : tracks;

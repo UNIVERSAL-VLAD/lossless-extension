@@ -65,8 +65,8 @@ export function filterRelevantSearchResults<T extends { title: string; artist?: 
   query: string,
   tracks: T[],
 ): T[] {
-  const tokens = query.normalize("NFKC").match(/[\\p{L}\\p{N}]+/gu) ?? [];
-  const nativeTitle = query.normalize("NFKC").match(/[\\p{Script=Han}\\p{Script=Hiragana}\\p{Script=Katakana}\\p{Script=Hangul}]+/u)?.[0];
+  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
+  const nativeTitle = query.normalize("NFKC").match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
   const primary = normalizeSearchText(nativeTitle ?? tokens[0] ?? "");
   const normalizedTokens = (tokens.length ? tokens : [query]).map(normalizeSearchText).filter(Boolean);
   if (!primary && normalizedTokens.length === 0) return tracks;
@@ -100,17 +100,19 @@ export function searchQueryVariants(query: string): string[] {
     const titleSide = original.slice(0, split.index).replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").replace(/\s+/gu, " ").trim();
     if (titleSide && titleSide !== original) variants.push(titleSide);
   }
-  const tokens = original.match(/[\p{L}\p{N}]+/gu) ?? [];
+  // Native-script title fragments are the most useful fallback for mixed
+  // Japanese/romanized Echo metadata, so try them before broad token trimming.
+  if (hasNativeScript(original)) {
+    const firstNative = original.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
+    if (firstNative && !variants.includes(firstNative)) variants.push(firstNative);
+  }
   // Echo appends artist, album, or translated-title metadata to the song title.
   // Try progressively shorter leading phrases; the result filter verifies them.
+  const tokens = original.match(/[\p{L}\p{N}]+/gu) ?? [];
   const trimCounts = [...new Set([1, 2, 3, tokens.length - 1])].filter(count => count > 0 && count < tokens.length);
   for (const count of trimCounts) {
     const candidate = tokens.slice(0, -count).join(" ").trim();
     if (candidate && !variants.includes(candidate)) variants.push(candidate);
-  }
-  if (hasNativeScript(original)) {
-    const firstNative = original.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
-    if (firstNative && !variants.includes(firstNative)) variants.push(firstNative);
   }
   return [...new Set(variants)].slice(0, 5);
 }
