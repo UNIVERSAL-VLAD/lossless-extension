@@ -1,0 +1,232 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import worker from "../src/worker.js";
+import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, searchQueryVariants } from "../src/normalize.js";
+
+// Query strings below are the ones Echo really sends, taken from production logs.
+const FLAC = new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0, 0, 0]);
+type Handler = (url: URL, init?: RequestInit) => Response | Promise<Response>;
+
+async function withFetch(handler: Handler, run: () => Promise<void>) {
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => handler(new URL(String(input)), init)) as typeof fetch;
+  try { await run(); } finally { globalThis.fetch = original; }
+}
+function catalogs(rows: { muzo?: any[]; kugou?: any[] }, onSearch?: (query: string) => void): Handler {
+  return url => {
+    if (url.hostname === "data.kouzu.in" && url.pathname.endsWith("/search")) {
+      onSearch?.(url.searchParams.get("q")!);
+      return Response.json({ sections: [{ items: rows.muzo ?? [] }] });
+    }
+    if (url.hostname === "mobiles.kugou.com") return Response.json({ status: 1, data: { info: rows.kugou ?? [] } });
+    if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: [] });
+    if (url.hostname === "music.163.com") return Response.json({ result: { songs: [] } });
+    if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
+    throw new Error("unexpected " + url);
+  };
+}
+const muzoRow = (id: string, title: string, artist: string, durationSeconds = 200) =>
+  ({ type: "song", videoId: id, title, artists: [{ name: artist }], durationSeconds });
+const kugouRow = (songname: string, singername: string, duration = 200) =>
+  ({ hash: "a".repeat(32), sqhash: "b".repeat(32), songname, singername, duration, sqfilesize: 1 });
+const payloadOf = (id: string) => JSON.parse(Buffer.from(
+  Buffer.from(id.split("_")[1]!, "base64url").toString().slice("primary1_".length), "base64url").toString());
+const rootId = (payload: object) => normalizeTrack({
+  upstreamId: "primary1_" + Buffer.from(JSON.stringify(payload)).toString("base64url"), title: "x",
+}).id;
+const titles = (query: string, tracks: Array<{ title: string; artist?: string }>) =>
+  filterRelevantSearchResults(query, tracks).map(track => track.title);
+
+test("artist-first and unaccented queries find the requested song", () => {
+  assert.deepEqual(titles("Daft Punk Get Lucky", [
+    { title: "Daft Punk Tribute", artist: "Karaoke" }, { title: "Get Lucky", artist: "Daft Punk" },
+  ]), ["Get Lucky"]);
+  assert.deepEqual(titles("Beyonce Halo", [{ title: "Halo", artist: "Beyoncé" }]), ["Halo"]);
+  assert.deepEqual(titles("Stefan Banica Super Love", [{ title: "Super Love", artist: "Ștefan Bănică" }]), ["Super Love"]);
+  assert.deepEqual(titles("Rockin' Around The Christmas Tree Brenda Lee", [
+    { title: "Rockin’ Around the Christmas Tree", artist: "Brenda Lee" },
+  ]), ["Rockin’ Around the Christmas Tree"]);
+});
+
+test("original recording ranks above remixes and karaoke unless one is requested", () => {
+  const tracks = [
+    { title: "Aria Math (Protostar Remix)", artist: "C418" }, { title: "Aria Math", artist: "C418" },
+  ];
+  assert.equal(titles("Aria Math C418", tracks)[0], "Aria Math");
+  assert.equal(titles("Aria Math (Protostar Remix) C418", tracks)[0], "Aria Math (Protostar Remix)");
+  assert.equal(titles("寂句 - JACK-UP Yomitan Akane", [
+    { title: "寂句 (カラオケ)", artist: "歌っちゃ王" }, { title: "寂句", artist: "読谷あかね" },
+  ])[0], "寂句");
+});
+
+test("Echo's romanized-artist and reversed queries match the native title", () => {
+  const tracks = [
+    { title: "JACK UP", artist: "Another Band" }, { title: "寂句 (feat. 重音テト)", artist: "読谷あかね" },
+  ];
+  for (const query of ["寂句 - JACK-UP Yomitan Akane", "JACK-UP 寂句", "寂句 読谷あかね"]) {
+    assert.deepEqual(titles(query, tracks), [tracks[1]!.title], query);
+    assert.ok(searchQueryVariants(query).slice(0, 3).includes("寂句"), query);
+  }
+  assert.equal(searchQueryVariants("冷たいな (cu 重音テト) ごめんなさいが言えなくて")[1], "冷たいな");
+});
+
+test("long vowel marks and digits stay part of a Japanese title", () => {
+  assert.equal(searchQueryVariants("チェリーポップ - Cherry Pop DECO*27")[1], "チェリーポップ");
+  assert.equal(searchQueryVariants("1000年生きてる - Living Millennium iyowa")[1], "1000年生きてる");
+  assert.deepEqual(titles("オーバーライド - Override Yoshida Yasei", [
+    { title: "オレンジ", artist: "7!!" }, { title: "オーバーライド", artist: "吉田夜世" },
+  ]), ["オーバーライド"]);
+  assert.deepEqual(titles("좋은 날 아이유", [{ title: "Good Day", artist: "X" }, { title: "좋은 날", artist: "아이유" }]), ["좋은 날"]);
+});
+
+test("a title that merely contains the query does not stop the search", () => {
+  assert.equal(hasStrongSearchMatch("冷たいな - You're cold", [{ title: "手、冷たいな", artist: "KIMOCEAN" }]), false);
+  assert.equal(hasStrongSearchMatch("冷たいな - You're cold", [{ title: "冷たいな", artist: "重音テト" }]), true);
+});
+
+test("root search returns provider titles, not the query, with a relevant Kugou hit above Muzo noise", async () => {
+  const env = { MUZO_API_KEY: "titles" };
+  await withFetch(catalogs({
+    muzo: [muzoRow("aaaaaaaaaaa", "Cold Night, War", "Noise"), muzoRow("bbbbbbbbbbb", "You're Cold", "Heize")],
+    kugou: [kugouRow("冷たいな", "ごめんなさいが言えなくて、重音テト")],
+  }), async () => {
+    const response = await worker.fetch(new Request("https://x.example/search?q=" +
+      encodeURIComponent("冷たいな - You're cold Gomennasai ga ienakute")), env);
+    const { tracks } = await response.json() as { tracks: any[] };
+    assert.deepEqual(tracks.map(track => [track.title, track.provider]), [["冷たいな", "Kugou"]]);
+  });
+});
+
+test("Echo and browser parameters produce the same ordered result IDs", async () => {
+  const env = { MUZO_API_KEY: "same-order" };
+  await withFetch(catalogs({
+    muzo: [muzoRow("aaaaaaaaaaa", "タタキナ", "ミ瑞")], kugou: [kugouRow("タタキナ", "ミ瑞、重音テトSV")],
+  }), async () => {
+    const ids = async (suffix: string) => ((await (await worker.fetch(new Request(
+      "https://x.example/search?q=" + encodeURIComponent("タタキナ") + suffix), env)).json()) as any).tracks.map((t: any) => t.id);
+    const echo = await ids("");
+    assert.equal(echo.length, 2);
+    assert.deepEqual(await ids("&quality=LOSSLESS&atmos=auto"), echo);
+    const first = payloadOf(echo[0]);
+    assert.equal(first.source, "muzo");
+    assert.deepEqual(first.fallbacks.map((item: any) => item.source), ["kugou"]);
+  });
+});
+
+test("fallbacks link credited titles but never remixes, other artists or other lengths", async () => {
+  const env = { MUZO_API_KEY: "links" };
+  const linked = async (title: string, artist: string, duration: number) => {
+    let result: any[] = [];
+    await withFetch(catalogs({ muzo: [muzoRow("aaaaaaaaaaa", "遭難", "Yowane", 142)], kugou: [kugouRow(title, artist, duration)] }), async () => {
+      const response = await worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent("遭難 " + title + artist + duration)), env);
+      const { tracks } = await response.json() as { tracks: any[] };
+      result = payloadOf(tracks.find(track => track.provider === "Muzo").id).fallbacks;
+    });
+    return result.length;
+  };
+  assert.equal(await linked("遭難 (feat. 重音テト)", "Yowane、重音テト", 143), 1);
+  assert.equal(await linked("遭難 (Distress)", "Yowane", 142), 1);
+  assert.equal(await linked("遭難 (Remix)", "Yowane", 142), 0);
+  assert.equal(await linked("遭難", "東京事変", 142), 0);
+  assert.equal(await linked("遭難", "Yowane", 200), 0);
+});
+
+test("an outage is reported and an empty result is not cached", async () => {
+  const env = { MUZO_API_KEY: "outage" };
+  const search = () => worker.fetch(new Request("https://x.example/search?q=Halo"), env);
+  await withFetch(() => { throw new Error("down"); }, async () => { assert.equal((await search()).status, 500); });
+  await withFetch(catalogs({}), async () => { assert.deepEqual(await (await search()).json(), { tracks: [] }); });
+  await withFetch(catalogs({ muzo: [muzoRow("aaaaaaaaaaa", "Halo", "Beyoncé")] }), async () => {
+    assert.equal(((await (await search()).json()) as any).tracks.length, 1);
+  });
+});
+
+test("track IDs with long Japanese metadata and four fallbacks remain playable", async () => {
+  const item = (source: string, id: string) => ({ source, id, title: "バゥムクゥヘン・エンドロゥル".repeat(3), artist: "ごめんなさいが言えなくて", duration: 210 });
+  const id = rootId({ ...item("muzo", "muzo:abcdefghijk"), fallbacks: ["1", "2", "3", "4"].map(n => item("netease", n)) });
+  assert.ok(id.length > 2048);
+  await withFetch(() => new Response(null, { status: 404 }), async () => {
+    const response = await worker.fetch(new Request("https://x.example/stream/" + id), { MUZO_API_KEY: "long" });
+    assert.equal(((await response.json()) as any).error, "selected search result is not playable");
+  });
+});
+
+for (const mode of ["ticket still valid after 10 minutes", "ticket expired", "CDN link expired"] as const) {
+  test("Muzo playback continues when: " + mode, async () => {
+    const env = { MUZO_API_KEY: "renew " + mode };
+    const id = rootId({ source: "muzo", id: "muzo:abcdefghijk", title: "寂句", artist: "読谷あかね" });
+    let resolved = 0;
+    let dead = false;
+    const realNow = Date.now;
+    await withFetch((url, init) => {
+      if (url.hostname === "data.kouzu.in") {
+        resolved++;
+        return Response.json({ format: "flac", url: `https://cdn.muzo.example/${resolved}.flac` });
+      }
+      if (dead && url.pathname === "/1.flac") return new Response("expired", { status: 403 });
+      return new Response(FLAC, { status: 206, headers: {
+        "Content-Type": "audio/flac", "Content-Range": "bytes 0-7/1000", "X-Range": new Headers(init?.headers).get("Range") ?? "",
+      } });
+    }, async () => {
+      const stream = await (await worker.fetch(new Request("https://x.example/stream/" + id), env)).json() as { url: string };
+      if (mode === "ticket still valid after 10 minutes") Date.now = () => realNow() + 10 * 60_000;
+      if (mode === "ticket expired") Date.now = () => realNow() + 24 * 60 * 60_000;
+      if (mode === "CDN link expired") dead = true;
+      try {
+        const audio = await worker.fetch(new Request(stream.url, { headers: { Range: "bytes=0-7" } }), env);
+        assert.equal(audio.status, 206);
+        assert.equal(audio.headers.get("Content-Range"), "bytes 0-7/1000");
+        assert.equal(resolved, mode === "ticket still valid after 10 minutes" ? 1 : 2);
+      } finally { Date.now = realNow; }
+    });
+  });
+}
+
+test("an expired NetEase link is renewed for the same track, never another provider", async () => {
+  const id = rootId({ source: "netease", id: "5", title: "Halo", artist: "Beyoncé",
+    fallbacks: [{ source: "joox", id: "joox:1", title: "Halo", artist: "Beyoncé" }] });
+  let link = 0;
+  let expired = false;
+  await withFetch(url => {
+    if (url.hostname === "api.qijieya.cn")
+      return new Response(null, { status: 302, headers: { Location: `https://m1.music.126.net/${++link}.flac` } });
+    assert.equal(url.hostname, "m1.music.126.net");
+    if (link === 2 && url.pathname === "/1.flac") throw new Error("old link must not be reused");
+    if (expired && url.pathname === "/1.flac") return new Response("gone", { status: 403 });
+    return new Response(FLAC, { status: 206, headers: { "Content-Type": "audio/mpeg", "Content-Range": "bytes 0-7/1000" } });
+  }, async () => {
+    const stream = await (await worker.fetch(new Request("https://x.example/stream/" + id), {})).json() as { url: string };
+    expired = true;
+    const audio = await worker.fetch(new Request(stream.url, { headers: { Range: "bytes=0-7" } }), {});
+    assert.equal(audio.status, 206);
+    assert.equal(audio.headers.get("Content-Type"), "audio/flac");
+    assert.equal(link, 2);
+  });
+});
+
+test("Opus and MP3 bytes are never offered as FLAC", async () => {
+  for (const magic of [[0x4f, 0x67, 0x67, 0x53], [0x49, 0x44, 0x33, 0x04], [0x1a, 0x45, 0xdf, 0xa3]]) {
+    const id = rootId({ source: "muzo", id: "muzo:abcdefghijk", title: "タタキナ", artist: "ミ瑞",
+      fallbacks: [{ source: "netease", id: "5", title: "タタキナ", artist: "ミ瑞" }] });
+    await withFetch(url => {
+      if (url.hostname === "data.kouzu.in") return Response.json({ format: "flac", url: "https://cdn.muzo.example/a.flac" });
+      if (url.hostname === "api.qijieya.cn") return new Response(null, { status: 302, headers: { Location: "https://m1.music.126.net/a.flac" } });
+      return new Response(new Uint8Array(magic), { status: 206, headers: { "Content-Type": "audio/flac" } });
+    }, async () => {
+      const response = await worker.fetch(new Request("https://x.example/stream/" + id), { MUZO_API_KEY: "magic" + magic });
+      assert.equal(response.status, 404);
+    });
+  }
+});
+
+test("an MP3 chosen for a low quality request is labelled as MP3 through /audio", async () => {
+  const id = rootId({ source: "netease", id: "5", title: "Halo", artist: "Beyoncé" });
+  await withFetch(url => url.hostname === "api.qijieya.cn"
+    ? new Response(null, { status: 302, headers: { Location: "https://m1.music.126.net/a.mp3" } })
+    : new Response(new Uint8Array([0x49, 0x44, 0x33, 0x04]), { status: 206, headers: { "Content-Type": "audio/mpeg" } }),
+  async () => {
+    const stream = await (await worker.fetch(new Request("https://x.example/stream/" + id + "?quality=low"), {})).json() as { url: string; format: string };
+    assert.equal(stream.format, "mp3");
+    assert.equal((await worker.fetch(new Request(stream.url), {})).headers.get("Content-Type"), "audio/mpeg");
+  });
+});

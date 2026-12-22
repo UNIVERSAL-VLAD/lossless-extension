@@ -160,7 +160,7 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
     assert.equal(streamResponse.status, 200);
     const stream = await streamResponse.json() as { url: string; format: string };
     assert.equal(stream.format, "flac");
-    assert.ok(stream.url.startsWith("https://hk.stream.music.joox.com/"));
+    assert.ok(stream.url.startsWith("https://addon.example/audio/"));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -232,7 +232,7 @@ test("Monochrome diagnostic measures sequential 256 KB and 1 MB transfers", asyn
 
   try {
     const response = await worker.fetch(
-      new Request(`https://addon.example/debug/monochrome/${encodeURIComponent(id)}`),
+      new Request(`https://addon.example/c/debug/monochrome/${encodeURIComponent(id)}`),
       {},
     );
     assert.equal(response.status, 200);
@@ -391,7 +391,7 @@ test("JOOX route searches independently and only returns streams with a real FLA
     assert.equal(stream.format, "flac");
     assert.equal(stream.quality, "LOSSLESS");
     assert.match(stream.url, /^https:\/\/hk\.stream\.music\.joox\.com\//);
-    assert.deepEqual(calls.map(url => url.searchParams.get("types")), ["search", "pic", "url"]);
+    assert.deepEqual(calls.map(url => url.searchParams.get("types") ?? "probe"), ["search", "pic", "url", "probe"]);
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -496,11 +496,11 @@ test("Muzo searches YouTube Music and only streams verified FLAC through an auth
     }
     if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/lossless") {
       assert.equal(url.searchParams.get("id"), "OjoLYGcbJcI");
-      return Response.json({ id: "OjoLYGcbJcI", format: "flac", available: true });
-    }
-    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/play") {
-      assert.equal(url.searchParams.get("format"), "flac");
       assert.equal(headers.get("X-API-Key"), "test-muzo-key");
+      return Response.json({ id: "OjoLYGcbJcI", format: "flac", url: "https://cdn.muzo.example/monitoring.flac" });
+    }
+    if (url.hostname === "cdn.muzo.example") {
+      assert.equal(headers.get("Authorization"), "Bearer test-muzo-key");
       const range = headers.get("Range");
       if (range === "bytes=0-3") return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43]), {
         status: 206, headers: { "Content-Type": "audio/flac", "Content-Range": "bytes 0-3/1000" },
@@ -536,7 +536,6 @@ test("Muzo searches YouTube Music and only streams verified FLAC through an auth
     assert.equal(audio.headers.get("Content-Type"), "audio/flac");
     assert.equal(audio.headers.get("Content-Range"), "bytes 0-4/1000");
     assert.equal(seen.at(-1)?.headers.get("Range"), "bytes=0-4");
-    assert.equal(seen.at(-1)?.headers.get("X-API-Key"), "test-muzo-key");
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -644,7 +643,9 @@ test("root Muzo audio Range requests do not repeat the FLAC probe", async () => 
         title: "Monitoring", artists: [{ name: "DECO*27" }], durationSeconds: 177,
       }] }] });
     }
-    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/play") {
+    if (url.hostname === "data.kouzu.in" && url.pathname === "/api/v1/stream/lossless")
+      return Response.json({ format: "flac", url: "https://cdn.muzo.example/monitoring.flac" });
+    if (url.hostname === "cdn.muzo.example") {
       const range = new Headers(init?.headers).get("Range");
       if (range === "bytes=0-3") {
         probeCount++;
@@ -1007,7 +1008,7 @@ test("root JOOX result keeps its browser-selected track and exact stream through
 test("root Muzo playback keeps the exact selected browser candidate and resolved FLAC URL", async () => {
   const originalFetch = globalThis.fetch;
   const primaryId = "primary1_" + Buffer.from(JSON.stringify({
-    source: "muzo", id: "abcdefghijk", title: "Aria Math", artist: "C418", duration: 311,
+    source: "muzo", id: "muzo:abcdefghijk", title: "Aria Math", artist: "C418", duration: 311,
     fallbacks: [{ source: "netease", id: "416892104", title: "Aria Math", artist: "C418", duration: 311 }],
   })).toString("base64url");
   const id = normalizeTrack({ upstreamId: primaryId, title: "Aria Math", artist: "C418" }).id;

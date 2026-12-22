@@ -26,7 +26,7 @@ export class NeteaseProvider implements QobuzProvider {
       const album = albumName(row.album);
       const albumRecord = isRecord(row.album) ? row.album : undefined;
       const artworkURL = stringValue(albumRecord?.picUrl) ?? stringValue(row.picUrl);
-      const rawDuration = Number(row.dt);
+      const rawDuration = Number(row.dt ?? row.duration);
       const duration = Number.isFinite(rawDuration) && rawDuration > 0
         ? Math.round(rawDuration / 1000)
         : undefined;

@@ -61,29 +61,25 @@ export class MuzoProvider implements QobuzProvider {
     const id = this.id(trackId);
     if (!id) return new Response('Not found', { status: 404 });
 
-    // Root playback passes the exact URL already selected and FLAC-probed by /stream.
-    // Isolated Muzo playback can still resolve by ID when no signed URL is supplied.
-    let url = resolvedUrl;
-    if (url) {
-      try {
-        if (!isSafeCdnUrl(new URL(url)))
-          return Response.json({ error: 'Muzo audio URL is invalid' }, { status: 502 });
-      } catch {
-        return Response.json({ error: 'Muzo audio URL is invalid' }, { status: 502 });
-      }
-    } else {
-      url = await this.resolveLosslessUrl(id) ?? undefined;
+    // Prefer the exact URL already selected and FLAC-probed by /stream. CDN links
+    // expire, so when it stops working resolve the same Muzo ID once more.
+    const range = request.headers.get('Range') ?? undefined;
+    const open = async (url: string | null): Promise<Response | null> => {
+      if (!url) return null;
+      const response = await this.fetchCdn(url, request.method, range).catch(() => null);
+      if (response?.ok || response?.status === 416) return response;
+      await response?.body?.cancel();
+      return null;
+    };
+    let upstream = await open(resolvedUrl ?? await this.resolveLosslessUrl(id));
+    if (!upstream) {
+      this.resolvedFlac.delete(id);
+      upstream = await open(await this.resolveLosslessUrl(id));
     }
-    if (!url) return Response.json({ error: 'Muzo FLAC rendition unavailable' }, { status: 502 });
-
-    const upstream = await this.fetchCdn(url, request.method, request.headers.get('Range') ?? undefined);
-    if (!upstream.ok && upstream.status !== 206) {
-      await upstream.body?.cancel();
-      return Response.json({ error: 'Muzo FLAC stream unavailable', upstreamStatus: upstream.status }, { status: 502 });
-    }
+    if (!upstream) return Response.json({ error: 'Muzo FLAC rendition unavailable' }, { status: 502 });
 
     const contentType = upstream.headers.get('Content-Type');
-    if (contentType && !contentType.toLowerCase().startsWith('audio/flac') &&
+    if (upstream.ok && contentType && !contentType.toLowerCase().startsWith('audio/flac') &&
         !contentType.toLowerCase().includes('application/octet-stream')) {
       await upstream.body?.cancel();
       return Response.json({ error: 'Muzo returned a non-FLAC audio format', contentType }, { status: 502 });
