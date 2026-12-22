@@ -273,7 +273,7 @@ test('Kuwo turns backslash/slash runs between artists into commas', async () => 
 
 test('root addon manifest remains available after enabling Kugou fallback', async () => {
   const env = { QOBUZ_ID_SECRET: 'test-secret', MUZO_API_KEY: 'test-key' };
-  const response = await worker.fetch(new Request('https://example.workers.dev/'), env);
+  const response = await worker.fetch(new Request('https://example.workers.dev/manifest.json'), env);
   assert.equal(response.status, 200);
   const manifest = await response.json() as { name?: string; resources?: string[] };
   assert.equal(manifest.name, 'Lossless');

@@ -92,15 +92,17 @@ test("NetEase does not advertise an MP3 response as lossless", async () => {
 
 test("NetEase search falls back to the Meting cover endpoint when artwork is missing", async () => {
   const originalFetch = globalThis.fetch;
-  globalThis.fetch = (async () => new Response(JSON.stringify([{
+  globalThis.fetch = (async () => new Response(JSON.stringify({ result: { songs: [{
     id: 987654,
     name: "Coverless Track",
-    artist: "Test Artist",
-  }]), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
+    artists: [{ name: "Test Artist" }],
+    duration: 180000,
+  }] } }), { headers: { "Content-Type": "application/json" } })) as typeof fetch;
 
   try {
     const provider = new NeteaseProvider(loadConfig({ NETEASE_METING_BASE_URL: "https://api.example/meting/" }));
     const tracks = await provider.search("Coverless Track", "LOSSLESS", "auto");
+    assert.equal(tracks[0]?.duration, 180);
     assert.equal(
       tracks[0]?.artworkURL,
       "https://api.example/meting/?server=netease&type=pic&id=987654&cover=500",
@@ -146,7 +148,7 @@ test("root provider falls through to official NetEase search and wraps its track
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("primary provider falls back to Monochrome when NetEase cannot provide FLAC", async () => {
+test("root never falls back to the disabled Monochrome provider or to an MP3", async () => {
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {
@@ -165,8 +167,8 @@ test("primary provider falls back to Monochrome when NetEase cannot provide FLAC
     const provider = new PrimaryFallbackProvider(loadConfig({}));
     const wrappedId = "primary1_" + Buffer.from(JSON.stringify({ source: "netease", id: "1820944399", title: "Primary Test Song", artist: "Test Artist" })).toString("base64url");
     const stream = await provider.getStream(wrappedId, "LOSSLESS", "auto");
-    assert.equal(stream?.url, "https://tracks.monochrome.st/track/mono-track-1");
+    assert.equal(stream, null);
     assert.ok(calls.some(url => url.includes("type=url&id=1820944399")));
-    assert.ok(calls.some(url => url.includes("/search/tracks")));
+    assert.ok(!calls.some(url => /monochrome|arcod/i.test(url)));
   } finally { globalThis.fetch = originalFetch; }
 });

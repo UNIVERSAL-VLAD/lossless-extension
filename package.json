@@ -17,7 +17,7 @@
     "dev": "tsx watch src/server.ts",
     "dev:worker": "npx wrangler@latest dev",
     "deploy:worker": "npx wrangler@latest deploy",
-    "test": "tsx --test test/**/*.test.ts"
+    "test": "tsx --test test/*.test.ts test/**/*.test.ts"
   },
   "dependencies": {},
   "devDependencies": {
