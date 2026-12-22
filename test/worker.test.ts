@@ -68,7 +68,7 @@ test("Monochrome stream returns its CDN URL directly without a Worker audio prox
   assert.doesNotMatch(stream.url, /\/audio\//);
 });
 
-test("root searches Muzo, then NetEase and JOOX, without querying disabled ArcoD or Monochrome", async () => {
+test("root searches enabled providers without querying disabled ArcoD or Monochrome", async () => {
   const originalFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -92,11 +92,13 @@ test("root searches Muzo, then NetEase and JOOX, without querying disabled ArcoD
     assert.equal(response.status, 200);
     const body = await response.json() as { tracks: unknown[] };
     assert.deepEqual(body.tracks, []);
-    assert.deepEqual(requested, [
-      "data.kouzu.in/api/v1/ytm/search",
-      "music.163.com/api/search/get",
-      "music-api.gdstudio.xyz/api.php",
-    ]);
+    // Three progressively narrower query variants are tried serially when
+    // the providers return no relevant result. Each round queries five enabled sources.
+    assert.equal(requested.length, 15);
+    assert.equal(requested.filter(value => value === "data.kouzu.in/api/v1/ytm/search").length, 3);
+    assert.equal(requested.filter(value => value === "music.163.com/api/search/get").length, 3);
+    assert.equal(requested.filter(value => value === "music-api.gdstudio.xyz/api.php").length, 3);
+    assert.ok(!requested.some(value => /arcod|monochrome/i.test(value)));
   } finally {
     globalThis.fetch = originalFetch;
   }
@@ -145,12 +147,10 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
     assert.equal(body.tracks[0]?.title, "Test Track");
     assert.equal(body.tracks[0]?.artist, "Test Artist");
     assert.equal(body.tracks[0]?.artworkURL, "https://img.joox.com/test-cover.jpg");
-    assert.deepEqual(requested.slice(0, 4), [
-      "data.kouzu.inundefined",
-      "music.163.comundefined",
-      "music-api.gdstudio.xyzsearch",
-      "music-api.gdstudio.xyzpic",
-    ]);
+    assert.ok(requested.includes("data.kouzu.inundefined"));
+    assert.ok(requested.includes("music.163.comundefined"));
+    assert.ok(requested.includes("music-api.gdstudio.xyzsearch"));
+    assert.ok(requested.includes("music-api.gdstudio.xyzpic"));
 
     const streamResponse = await worker.fetch(
       new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
@@ -624,7 +624,8 @@ test("root starts with Muzo and returns its YouTube Music song results", async (
     assert.equal(body.tracks.length, 1);
     assert.equal(body.tracks[0]?.title, "Monitoring");
     assert.equal(body.tracks[0]?.artist, "DECO*27");
-    assert.deepEqual(requested, ["data.kouzu.in/api/v1/ytm/search"]);
+    assert.equal(requested.filter(value => value === "data.kouzu.in/api/v1/ytm/search").length, 1);
+    assert.equal(requested.length, 5, "one search round should fan out once to each enabled provider");
   } finally {
     globalThis.fetch = originalFetch;
   }
