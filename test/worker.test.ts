@@ -151,6 +151,7 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
     assert.ok(requested.includes("music.163.comundefined"));
     assert.ok(requested.includes("music-api.gdstudio.xyzsearch"));
     assert.ok(requested.includes("music-api.gdstudio.xyzpic"));
+    assert.equal(requested.length, 6, "a successful first-round search should not launch narrower retry rounds");
 
     const streamResponse = await worker.fetch(
       new Request(`https://addon.example/stream/${encodeURIComponent(body.tracks[0]!.id)}?quality=lossless`),
