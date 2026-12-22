@@ -56,69 +56,142 @@ export function normalizeTrack(
   };
 }
 
+/** Case-, width- and separator-insensitive key. Only Latin letters lose their accents. */
+export function normalizeTrackText(value: string): string {
+  return value.normalize("NFKC").toLowerCase().normalize("NFD")
+    .replace(/(?<=\p{Script=Latin})\p{M}/gu, "")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// The prolonged sound mark (ー) belongs to no single script in Unicode, so it
+// has to be listed explicitly or "チェリーポップ" is cut down to "チェリ".
+const NATIVE_CHAR = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]/u;
+const NATIVE_WORD = /[\p{L}\p{N}\p{M}・]*[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}][\p{L}\p{N}\p{M}・]*/u;
+// Bracketed performer credits. Echo localizes the label ("cu" is Romanian for "with").
+const CREDIT = /[(（\[【]\s*(?:feat|ft|featuring|with|w\/|cu)(?:\.|\s)[^)）\]】]*[)）\]】]/giu;
+const VERSION = /\b(?:remix|mix|live|cover|covered|karaoke|instrumental|inst|off vocal|acoustic|piano|orchestral|nightcore|slowed|sped up|speed up|reverb|tribute|edit|demo|remaster(?:ed)?|ver|version)\b|リミックス|カラオケ|カバー|歌ってみた|弾いてみた|ライブ|ピアノ|伴奏|翻唱|现场|現場/iu;
+
+function words(value: string): string[] {
+  return (value.normalize("NFKC").replace(/['’‘`]/gu, "").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
+    .map(normalizeTrackText).filter(Boolean);
+}
+
+/** Title without performer credits, and without a translation appended to a native-script title. */
+export function coreTitle(title: string): string {
+  const text = title.normalize("NFKC").replace(CREDIT, " ").replace(/\s+/gu, " ").trim();
+  const translated = /^(.+?)(?:\s+[-–—|/]\s+(.+)|\s*[(\[【]([^)\]】]+)[)\]】])$/u.exec(text);
+  if (translated) {
+    const annotation = translated[2] ?? translated[3] ?? "";
+    if (NATIVE_CHAR.test(translated[1]!) && !NATIVE_CHAR.test(annotation) && !VERSION.test(annotation))
+      return translated[1]!.trim();
+  }
+  return text || title;
+}
+
+/** True when needle appears in haystack as consecutive whole words. */
+function hasPhrase(haystack: string[], needle: string[]): boolean {
+  const target = needle.join("");
+  if (!target) return false;
+  for (let start = 0; start < haystack.length; start++) {
+    let joined = "";
+    for (let end = start; end < haystack.length && joined.length < target.length; end++) joined += haystack[end];
+    if (joined === target) return true;
+  }
+  return false;
+}
+
+/** The first native-script word of a query, which Echo uses for the original title. */
+function nativeTitleOf(query: string): string | undefined {
+  const text = query.normalize("NFKC");
+  return text.replace(/[(\[【][^)\]】]*[)\]】]/gu, " ").match(NATIVE_WORD)?.[0] ?? text.match(NATIVE_WORD)?.[0];
+}
+
+/** Ranks at or above this mean "this is the requested title", not merely a similar one. */
+const STRONG_MATCH = 4;
+
+function rankSearchResults<T extends { title: string; artist?: string }>(query: string, tracks: T[]) {
+  const native = nativeTitleOf(query);
+  const primary = native ? normalizeTrackText(native) : "";
+  const allWords = words(query);
+  const queryWords = primary ? allWords : words(query.normalize("NFKC").replace(CREDIT, " "));
+  const wantsVersion = VERSION.test(query.normalize("NFKC"));
+
+  const ranked = tracks.map((track, index) => {
+    const fullTitle = words(track.title);
+    const title = words(coreTitle(track.title));
+    const artistWords = words(track.artist ?? "");
+    const artistMatches = (track.artist ?? "").split(/[,;、/&+]/u).some(name => hasPhrase(allWords, words(name)));
+    const known = new Set([...fullTitle, ...artistWords]);
+    const coverage = queryWords.length ? queryWords.filter(word => known.has(word)).length / queryWords.length : 0;
+    let rank = 0;
+    if (primary) {
+      const key = title.join("");
+      if (key === primary) rank = 5;
+      else if (key.includes(primary) && hasPhrase(allWords, title)) rank = 5;
+      else if (NATIVE_CHAR.test(key) && artistMatches && hasPhrase(allWords, title)) rank = 4;
+      else if (key.startsWith(primary)) rank = 3;
+      else if (fullTitle.join("").includes(primary)) rank = 2;
+      else if (artistWords.join("").includes(primary)) rank = 1;
+    } else if (queryWords.length) {
+      const titleEvidence = queryWords.some(word => fullTitle.includes(word) && !artistWords.includes(word));
+      if (coverage >= 0.5 && hasPhrase(queryWords, title)) rank = artistMatches || coverage === 1 ? 5 : 4;
+      else if (hasPhrase(fullTitle, queryWords)) rank = 3;
+      else if (coverage >= 0.5 && titleEvidence) rank = 2;
+      else if (hasPhrase(artistWords, queryWords)) rank = 1;
+    }
+    const otherVersion = !wantsVersion && VERSION.test(track.title.normalize("NFKC"));
+    return { track, index, rank, artistMatches, coverage, otherVersion };
+  }).filter(item => item.rank > 0);
+
+  const best = Math.max(0, ...ranked.map(item => item.rank));
+  return ranked
+    // Artist-only hits are useful only for artist searches, and loose word
+    // overlap only while nothing carries both the requested title and artist.
+    .filter(item => item.rank > 1 || best === 1)
+    .filter(item => primary || best < 5 || item.rank > 2)
+    .sort((a, b) => b.rank - a.rank || Number(b.artistMatches) - Number(a.artistMatches) ||
+      Number(a.otherVersion) - Number(b.otherVersion) || b.coverage - a.coverage || a.index - b.index);
+}
+
 /**
- * For queries containing non-Latin scripts, remove broad-catalog results
- * that do not contain the native-script query. Latin annotations in mixed
- * queries (for example "遭難 (Distress)") are ignored for relevance.
+ * Keep the tracks that answer a query, best match first. Ties keep provider
+ * order, so the ranking never depends on which provider responded first.
  */
 export function filterRelevantSearchResults<T extends { title: string; artist?: string }>(
   query: string,
   tracks: T[],
 ): T[] {
-  const tokens = query.normalize("NFKC").match(/[\p{L}\p{N}]+/gu) ?? [];
-  const nativeTitle = query.normalize("NFKC").match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
-  const primary = normalizeSearchText(nativeTitle ?? tokens[0] ?? "");
-  const normalizedTokens = (tokens.length ? tokens : [query]).map(normalizeSearchText).filter(Boolean);
-  if (!primary && normalizedTokens.length === 0) return tracks;
-  const ranked = tracks.map((track, index) => {
-    const title = normalizeSearchText(track.title);
-    const artist = normalizeSearchText(track.artist ?? "");
-    const titleMatches = primary && title.includes(primary);
-    const artistMatches = normalizedTokens.some(token => artist.includes(token));
-    const matchedTokens = normalizedTokens.filter(token => title.includes(token) || artist.includes(token)).length;
-    const titleRank = !titleMatches ? 0 : title === primary ? 4 : title.startsWith(primary) ? 3 : 2;
-    return { track, index, titleRank, matchedTokens, artistMatches };
-  });
-  const hasTitleMatch = ranked.some(item => item.titleRank > 0);
-  return ranked
-    .filter(item => item.titleRank > 0 || (!hasTitleMatch && item.artistMatches))
-    .sort((a, b) => b.titleRank - a.titleRank || b.matchedTokens - a.matchedTokens || a.index - b.index)
-    .map(item => item.track);
-}
-function normalizeSearchText(value: string): string {
-  return value.normalize("NFKC").toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
+  return rankSearchResults(query, tracks).map(item => item.track);
 }
 
-/** Echo may store native and translated titles for the same recording on different devices. */
+/** Whether the requested title itself was found, so no broader query is needed. */
+export function hasStrongSearchMatch(query: string, tracks: Array<{ title: string; artist?: string }>): boolean {
+  return rankSearchResults(query, tracks).some(item => item.rank >= STRONG_MATCH);
+}
+
+/**
+ * Queries to try in order. Echo sends "<title> <artist>", often with a
+ * translated title or a romanized artist that no catalog knows.
+ */
 export function searchQueryVariants(query: string): string[] {
   const original = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
   if (!original) return [];
-  const variants: string[] = [original];
-  const separator = /\s+[-–—|]\s+/u;
-  const split = separator.exec(original);
-  if (split) {
-    const titleSide = original.slice(0, split.index).replace(/[（(\[【][^）)\]】]*[）)\]】]/gu, " ").replace(/\s+/gu, " ").trim();
-    if (titleSide && titleSide !== original) variants.push(titleSide);
-  }
-  // Native-script title fragments are the most useful fallback for mixed
-  // Japanese/romanized Echo metadata, so try them before broad token trimming.
-  if (hasNativeScript(original)) {
-    const firstNative = original.match(/[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}]+/u)?.[0];
-    if (firstNative && !variants.includes(firstNative)) variants.push(firstNative);
-  }
-  // Echo appends artist, album, or translated-title metadata to the song title.
-  // Try progressively shorter leading phrases; the result filter verifies them.
-  const tokens = original.match(/[\p{L}\p{N}]+/gu) ?? [];
-  const trimCounts = [...new Set([1, 2, 3, tokens.length - 1])].filter(count => count > 0 && count < tokens.length);
-  for (const count of trimCounts) {
-    const candidate = tokens.slice(0, -count).join(" ").trim();
-    if (candidate && !variants.includes(candidate)) variants.push(candidate);
+  const variants = [original];
+  const native = nativeTitleOf(original);
+  const separator = /\s+[-–—|]\s+/u.exec(original);
+  const titleSide = separator ? original.slice(0, separator.index).replace(CREDIT, " ").replace(/\s+/gu, " ").trim() : "";
+  if (native) {
+    // Never broaden a native title into its Latin annotation.
+    variants.push(native);
+    if (NATIVE_CHAR.test(titleSide)) variants.push(titleSide);
+  } else {
+    const plain = original.replace(CREDIT, " ").replace(/\s+/gu, " ").trim();
+    if (plain) variants.push(plain);
+    const parts = plain.split(" ");
+    for (const count of [1, 2, 3]) if (parts.length > count) variants.push(parts.slice(0, -count).join(" "));
   }
   return [...new Set(variants)].slice(0, 5);
-}
-function hasNativeScript(value: string): boolean {
-  const tokens = value.match(/[\p{L}\p{N}]+/gu) ?? [];
-  return tokens.some(token => /[^\p{Script=Latin}\p{M}\p{N}]/u.test(token));
 }
 
 /** Stable identity across root payloads whose fallback lists may differ. */

@@ -1,4 +1,5 @@
 import type { Config } from '../config.js';
+import { coreTitle, normalizeTrackText } from '../normalize.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
@@ -16,8 +17,6 @@ export type TrackPayload = {
   isrc?: string;
   fallbacks?: Array<Omit<TrackPayload, 'fallbacks'>>;
 };
-
-type ProviderCandidate = { source: TrackPayload['source']; track: QobuzTrack };
 
 /**
  * Root search index aggregates results from Muzo, Kuwo, Kugou, NetEase, and JOOX.
@@ -40,22 +39,40 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   async search(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    const results = await Promise.all([
-      this.muzo.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'muzo' as const }))).catch((): ProviderCandidate[] => []),
-      this.kuwo.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'kuwo' as const }))).catch((): ProviderCandidate[] => []),
-      this.kugou.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'kugou' as const }))).catch((): ProviderCandidate[] => []),
-      this.netease.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'netease' as const }))).catch((): ProviderCandidate[] => []),
-      this.joox.search(query, quality, atmos).then(tracks => tracks.map(track => ({ track, source: 'joox' as const }))).catch((): ProviderCandidate[] => []),
-    ]);
+    return this.linkFallbacks(await this.searchCatalogs(query, quality, atmos));
+  }
 
-    // Preserve source ranking, but attach only verified same-recording alternatives.
-    const candidates = results.flat();
-    return candidates.map(candidate => {
-      const fallbacks = candidates
-        .filter(other => other.source !== candidate.source && sameRecording(candidate.track, other.track))
-        .map(other => this.toPayload(other.track, other.source))
-        .slice(0, 4);
-      return this.wrapTrack(candidate.track, candidate.source, fallbacks);
+  /** Every provider's rows in a fixed provider order, without fallback links. */
+  async searchCatalogs(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
+    const sources = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
+    const results = await Promise.allSettled(sources.map(async source => this[source].search(query, quality, atmos)));
+    if (results.every(result => result.status === 'rejected')) throw new Error('ALL_PROVIDERS_FAILED');
+    return results.flatMap((result, index) => result.status === 'fulfilled'
+      ? result.value.map(track => this.wrapTrack(track, sources[index]!, [])) : []);
+  }
+
+  /**
+   * Attach verified same-recording alternatives from the other providers.
+   * Comparison keys are computed once per track: doing it per pair is what
+   * made large result sets exceed the Worker CPU limit.
+   */
+  linkFallbacks(tracks: QobuzTrack[]): QobuzTrack[] {
+    const recordings = tracks.map(track => {
+      const payload = this.decodeTrack(track.upstreamId);
+      return payload ? { payload, key: recordingKey(track) } : null;
+    });
+    return tracks.map((track, index) => {
+      const own = recordings[index];
+      if (!own) return track;
+      const fallbacks: Array<Omit<TrackPayload, 'fallbacks'>> = [];
+      const used = new Set<string>([own.payload.source]);
+      for (const other of recordings) {
+        if (!other || used.has(other.payload.source) || !sameRecording(own.key, other.key)) continue;
+        used.add(other.payload.source);
+        const { fallbacks: _nested, ...payload } = other.payload;
+        fallbacks.push(payload);
+      }
+      return { ...track, upstreamId: this.encodePayload({ ...own.payload, fallbacks } as TrackPayload) };
     });
   }
 
@@ -63,8 +80,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return (await this.getStreamWithFallback(trackId, quality, atmos))?.stream ?? null;
   }
 
-  // Resolve only the source represented by the selected browser row. Cross-provider
-  // fallbacks can be a remix or alternate recording even when metadata looks similar.
+  // Resolve only the exact source in this ID. /audio uses it to renew an expired
+  // URL, because switching provider in the middle of a song would corrupt playback.
   async getSelectedStream(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
@@ -160,19 +177,24 @@ function isValidPayload(value: any): value is Omit<TrackPayload, 'fallbacks'> {
     (value.source !== 'netease' || /^\d+$/.test(value.id));
 }
 
-function sameRecording(a: QobuzTrack, b: QobuzTrack): boolean {
-  const isrcA = normalizeIsrc(a.isrc);
-  const isrcB = normalizeIsrc(b.isrc);
-  if (isrcA && isrcB) return isrcA === isrcB;
-  if (!normalizeTrackText(a.title) || normalizeTrackText(a.title) !== normalizeTrackText(b.title)) return false;
-  const artistsA = artistTokens(a.artist);
-  const artistsB = artistTokens(b.artist);
-  if (artistsA.length && artistsB.length && !artistsA.some(artist => artistsB.includes(artist))) return false;
-  if (a.duration !== undefined && b.duration !== undefined) {
-    const tolerance = Math.max(4, Math.round(Math.max(a.duration, b.duration) * 0.03));
-    if (Math.abs(a.duration - b.duration) > tolerance) return false;
-  }
-  return true;
+type RecordingKey = { isrc: string; title: string; core: string; artists: string[]; duration?: number };
+
+function recordingKey(track: QobuzTrack): RecordingKey {
+  return {
+    isrc: normalizeIsrc(track.isrc), title: normalizeTrackText(track.title),
+    core: normalizeTrackText(coreTitle(track.title)), artists: artistTokens(track.artist), duration: track.duration,
+  };
+}
+
+/** Remixes, covers and live versions keep a different title, artist or duration and are never linked. */
+function sameRecording(a: RecordingKey, b: RecordingKey): boolean {
+  if (a.isrc && b.isrc) return a.isrc === b.isrc;
+  if (!a.core || a.core !== b.core) return false;
+  if (!a.artists.some(artist => b.artists.includes(artist))) return false;
+  // Titles that differ only by credits or a translation also need matching durations.
+  if (a.duration === undefined || b.duration === undefined) return a.title === b.title;
+  const tolerance = Math.max(4, Math.round(Math.max(a.duration, b.duration) * 0.03));
+  return Math.abs(a.duration - b.duration) <= tolerance;
 }
 
 export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTrack[]): QobuzTrack | null {
@@ -232,9 +254,4 @@ function normalizeIsrc(value?: string): string {
   return (value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export function normalizeTrackText(value: string): string {
-  return value.normalize('NFKC').toLowerCase().normalize('NFD')
-    .replace(/(?<=\p{Script=Latin})\p{M}/gu, '')
-    .normalize('NFC')
-    .replace(/[^\p{L}\p{N}]/gu, '');
-}
+export { normalizeTrackText };
