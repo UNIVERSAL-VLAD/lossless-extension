@@ -1,6 +1,7 @@
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const ROOT = 'https://data.kouzu.in/api/v1';
+const QUOTA_PAUSE_MS = 10 * 60_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -8,6 +9,8 @@ type LosslessLookup = { format?: unknown; url?: unknown; urls?: unknown };
 
 export class MuzoProvider implements QobuzProvider {
   private readonly resolvedFlac = new Map<string, { url: string; expiresAt: number }>();
+
+  private quotaPausedUntil = 0;
 
   constructor(private readonly apiKey?: string) {}
 
@@ -102,6 +105,7 @@ export class MuzoProvider implements QobuzProvider {
     if (cached && cached.expiresAt > Date.now()) return cached.url;
     if (cached) this.resolvedFlac.delete(id);
 
+    if (this.quotaPausedUntil > Date.now()) return this.unavailable(id, 'quota paused');
     const endpoint = new URL(ROOT + '/stream/lossless');
     endpoint.searchParams.set('id', id);
     const response = await fetch(endpoint, {
@@ -109,12 +113,13 @@ export class MuzoProvider implements QobuzProvider {
       signal: AbortSignal.timeout(12000),
     });
     if (!response.ok) {
+      if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
       await response.body?.cancel();
-      return null;
+      return this.unavailable(id, 'HTTP ' + response.status);
     }
 
     const body = await response.json() as LosslessLookup;
-    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return null;
+    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format));
     const candidates = [
       ...(Array.isArray(body.urls) ? body.urls : []),
       body.url,
@@ -132,6 +137,12 @@ export class MuzoProvider implements QobuzProvider {
         return value;
       }
     }
+    return this.unavailable(id, 'no link returned FLAC data');
+  }
+
+  /** Muzo lists songs it has no FLAC for, so record why one could not be played. */
+  private unavailable(id: string, reason: string): null {
+    console.warn(JSON.stringify({ level: 'warn', code: 'MUZO_FLAC_UNAVAILABLE', id, reason }));
     return null;
   }
 
@@ -180,9 +191,15 @@ export class MuzoProvider implements QobuzProvider {
     return this.apiKey.trim();
   }
   private async request(url: URL): Promise<unknown> {
+    if (this.quotaPausedUntil > Date.now()) throw new Error('MUZO_QUOTA_PAUSED');
     const response = await fetch(url, { headers: { 'X-API-Key': this.key(), accept: 'application/json' },
       signal: AbortSignal.timeout(12000) });
-    if (!response.ok) throw new Error('MUZO_API_HTTP_' + response.status);
+    if (!response.ok) {
+      // Out of quota: stop asking for a while instead of repeating refused calls.
+      if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
+      await response.body?.cancel();
+      throw new Error('MUZO_API_HTTP_' + response.status);
+    }
     return response.json();
   }
 }

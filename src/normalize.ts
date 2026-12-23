@@ -72,6 +72,11 @@ const NATIVE_WORD = /[\p{L}\p{N}\p{M}・]*[\p{Script=Han}\p{Script=Hiragana}\p{S
 const CREDIT = /[(（\[【]\s*(?:feat|ft|featuring|with|w\/|cu)(?:\.|\s)[^)）\]】]*[)）\]】]/giu;
 const VERSION = /\b(?:remix|mix|live|cover|covered|karaoke|instrumental|inst|off vocal|acoustic|piano|orchestral|nightcore|slowed|sped up|speed up|reverb|tribute|edit|demo|remaster(?:ed)?|ver|version)\b|リミックス|カラオケ|カバー|歌ってみた|弾いてみた|ライブ|ピアノ|伴奏|翻唱|现场|現場/iu;
 
+/** Remixes, covers, live and similar versions, judged by the title alone. */
+export function isAlternateVersion(title: string): boolean {
+  return VERSION.test(title.normalize("NFKC"));
+}
+
 function words(value: string): string[] {
   return (value.normalize("NFKC").replace(/['’‘`]/gu, "").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
     .map(normalizeTrackText).filter(Boolean);
@@ -151,7 +156,10 @@ function rankSearchResults<T extends { title: string; artist?: string }>(query: 
     .filter(item => item.rank > 1 || best === 1)
     .filter(item => primary || best < 5 || item.rank > 2)
     .sort((a, b) => b.rank - a.rank || Number(b.artistMatches) - Number(a.artistMatches) ||
-      Number(a.otherVersion) - Number(b.otherVersion) || b.coverage - a.coverage || a.index - b.index);
+      Number(a.otherVersion) - Number(b.otherVersion) ||
+      // Covers often repeat the translated title that Echo appends, so for a
+      // native title that overlap says nothing about being the original.
+      (primary ? 0 : b.coverage - a.coverage) || a.index - b.index);
 }
 
 /**

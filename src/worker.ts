@@ -4,6 +4,7 @@ import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
@@ -182,10 +183,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const found: QobuzTrack[] = [];
         let failure: unknown;
         let answered = false;
-        for (const variant of searchQueryVariants(query).slice(0, 3)) {
+        for (const [round, variant] of searchQueryVariants(query).slice(0, 3).entries()) {
           try {
             const batch = provider instanceof PrimaryFallbackProvider
-              ? await provider.searchCatalogs(variant, quality, atmos)
+              ? // Muzo has a small daily quota, so only the full query is sent to it.
+              await provider.searchCatalogs(variant, quality, atmos, round === 0)
               : await provider.search(variant, quality, atmos);
             answered = true;
             for (const track of batch) {
@@ -200,9 +202,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!answered) throw failure;
         let relevant = filterRelevantSearchResults(query, found);
         if (provider instanceof PrimaryFallbackProvider)
-          relevant = provider.linkFallbacks(relevant).slice(0, MAX_ROOT_RESULTS);
-        // Keep each provider's own title: Echo compares it with its library entry
-        // and rejects a title that merely repeats the search query.
+          relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant)).slice(0, MAX_ROOT_RESULTS);
         const tracks = relevant.flatMap(track => {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });

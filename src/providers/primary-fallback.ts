@@ -1,5 +1,6 @@
 import type { Config } from '../config.js';
 import { coreTitle, normalizeTrackText } from '../normalize.js';
+import { isRomanizationOf, isSynthVoice, splitArtists } from '../romanize.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
@@ -43,9 +44,14 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   /** Every provider's rows in a fixed provider order, without fallback links. */
-  async searchCatalogs(query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
-    const sources = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
+  async searchCatalogs(query: string, quality: Quality, atmos: string, useMuzo = true): Promise<QobuzTrack[]> {
+    const sources = useMuzo ? ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const : ['kuwo', 'kugou', 'netease', 'joox'] as const;
     const results = await Promise.allSettled(sources.map(async source => this[source].search(query, quality, atmos)));
+    // A quota or outage at one provider is otherwise invisible in the logs.
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
+        provider: sources[index], message: result.reason instanceof Error ? result.reason.message : String(result.reason) }));
+    });
     if (results.every(result => result.status === 'rejected')) throw new Error('ALL_PROVIDERS_FAILED');
     return results.flatMap((result, index) => result.status === 'fulfilled'
       ? result.value.map(track => this.wrapTrack(track, sources[index]!, [])) : []);
@@ -177,12 +183,14 @@ function isValidPayload(value: any): value is Omit<TrackPayload, 'fallbacks'> {
     (value.source !== 'netease' || /^\d+$/.test(value.id));
 }
 
-type RecordingKey = { isrc: string; title: string; core: string; artists: string[]; duration?: number };
+type RecordingKey = { isrc: string; title: string; core: string; artists: string[]; voices: string[]; duration?: number };
 
 function recordingKey(track: QobuzTrack): RecordingKey {
+  const names = splitArtists(track.artist);
   return {
     isrc: normalizeIsrc(track.isrc), title: normalizeTrackText(track.title),
-    core: normalizeTrackText(coreTitle(track.title)), artists: artistTokens(track.artist), duration: track.duration,
+    core: normalizeTrackText(coreTitle(track.title)), artists: names.filter(name => !isSynthVoice(name)).flatMap(artistTokens),
+    voices: names.filter(isSynthVoice).flatMap(artistTokens), duration: track.duration,
   };
 }
 
@@ -190,7 +198,14 @@ function recordingKey(track: QobuzTrack): RecordingKey {
 function sameRecording(a: RecordingKey, b: RecordingKey): boolean {
   if (a.isrc && b.isrc) return a.isrc === b.isrc;
   if (!a.core || a.core !== b.core) return false;
-  if (!a.artists.some(artist => b.artists.includes(artist))) return false;
+  // A synth voice such as 重音テト also sings covers, so it is proof only when
+  // neither catalog names anyone else.
+  const [mine, theirs] = a.artists.length || b.artists.length ? [a.artists, b.artists] : [a.voices, b.voices];
+  if (!mine.some(artist => theirs.includes(artist))) {
+    // Muzo romanizes Japanese names, the other catalogs do not.
+    if (!mine.some(x => theirs.some(y => isRomanizationOf(x, y) || isRomanizationOf(y, x)))) return false;
+    if (a.duration === undefined || b.duration === undefined) return false;
+  }
   // Titles that differ only by credits or a translation also need matching durations.
   if (a.duration === undefined || b.duration === undefined) return a.title === b.title;
   const tolerance = Math.max(4, Math.round(Math.max(a.duration, b.duration) * 0.03));

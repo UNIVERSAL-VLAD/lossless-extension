@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.js";
+import { findRomanizedName, isRomanizationOf, nameSpans } from "../src/romanize.js";
 import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, searchQueryVariants } from "../src/normalize.js";
 
 // Query strings below are the ones Echo really sends, taken from production logs.
@@ -12,14 +13,14 @@ async function withFetch(handler: Handler, run: () => Promise<void>) {
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => handler(new URL(String(input)), init)) as typeof fetch;
   try { await run(); } finally { globalThis.fetch = original; }
 }
-function catalogs(rows: { muzo?: any[]; kugou?: any[] }, onSearch?: (query: string) => void): Handler {
+function catalogs(rows: { muzo?: any[]; kugou?: any[]; kuwo?: any[] }, onSearch?: (query: string) => void): Handler {
   return url => {
     if (url.hostname === "data.kouzu.in" && url.pathname.endsWith("/search")) {
       onSearch?.(url.searchParams.get("q")!);
       return Response.json({ sections: [{ items: rows.muzo ?? [] }] });
     }
     if (url.hostname === "mobiles.kugou.com") return Response.json({ status: 1, data: { info: rows.kugou ?? [] } });
-    if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: [] });
+    if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: rows.kuwo ?? [] });
     if (url.hostname === "music.163.com") return Response.json({ result: { songs: [] } });
     if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
     throw new Error("unexpected " + url);
@@ -29,6 +30,8 @@ const muzoRow = (id: string, title: string, artist: string, durationSeconds = 20
   ({ type: "song", videoId: id, title, artists: [{ name: artist }], durationSeconds });
 const kugouRow = (songname: string, singername: string, duration = 200) =>
   ({ hash: "a".repeat(32), sqhash: "b".repeat(32), songname, singername, duration, sqfilesize: 1 });
+const kuwoRow = (SONGNAME: string, ARTIST: string, duration = 200) =>
+  ({ MUSICRID: "MUSIC_1", SONGNAME, ARTIST, DURATION: String(duration), FORMATS: "FLAC" });
 const payloadOf = (id: string) => JSON.parse(Buffer.from(
   Buffer.from(id.split("_")[1]!, "base64url").toString().slice("primary1_".length), "base64url").toString());
 const rootId = (payload: object) => normalizeTrack({
@@ -84,7 +87,7 @@ test("a title that merely contains the query does not stop the search", () => {
   assert.equal(hasStrongSearchMatch("冷たいな - You're cold", [{ title: "冷たいな", artist: "重音テト" }]), true);
 });
 
-test("root search returns provider titles, not the query, with a relevant Kugou hit above Muzo noise", async () => {
+test("root search returns the requested title, not the whole query, with a relevant Kugou hit above Muzo noise", async () => {
   const env = { MUZO_API_KEY: "titles" };
   await withFetch(catalogs({
     muzo: [muzoRow("aaaaaaaaaaa", "Cold Night, War", "Noise"), muzoRow("bbbbbbbbbbb", "You're Cold", "Heize")],
@@ -93,7 +96,7 @@ test("root search returns provider titles, not the query, with a relevant Kugou 
     const response = await worker.fetch(new Request("https://x.example/search?q=" +
       encodeURIComponent("冷たいな - You're cold Gomennasai ga ienakute")), env);
     const { tracks } = await response.json() as { tracks: any[] };
-    assert.deepEqual(tracks.map(track => [track.title, track.provider]), [["冷たいな", "Kugou"]]);
+    assert.deepEqual(tracks.map(track => [track.title, track.provider]), [["冷たいな - You're cold", "Kugou"]]);
   });
 });
 
@@ -229,4 +232,148 @@ test("an MP3 chosen for a low quality request is labelled as MP3 through /audio"
     assert.equal(stream.format, "mp3");
     assert.equal((await worker.fetch(new Request(stream.url), {})).headers.get("Content-Type"), "audio/mpeg");
   });
+});
+
+test("covers that repeat the translated title do not outrank the original", () => {
+  // Order and metadata as returned by the live catalogs on 2026-12-22.
+  const tracks = [
+    { title: "ビビデバ", artist: "星街すいせい" }, { title: "ビビデバ (feat. 初音ミク)", artist: "タカオカミズキ、初音ミク" },
+    { title: "ビビデバ（BIBBIDIBA）", artist: "鈴木ゆいこ" }, { title: "ビビデバ (BIBBIDIBA)", artist: "化步" },
+  ];
+  for (const query of ["BIBBIDIBA ビビデバ", "ビビデバ - BIBBIDIBA Hoshimachi Suisei"])
+    assert.equal(filterRelevantSearchResults(query, tracks)[0]?.artist, "星街すいせい", query);
+  assert.equal(filterRelevantSearchResults("ビビデバ 化步", tracks)[0]?.artist, "化步");
+});
+
+test("Muzo is called once per search and left alone after a quota error", async () => {
+  const env = { MUZO_API_KEY: "quota" };
+  let calls = 0;
+  let limited = false;
+  const handler = catalogs({ kugou: [kugouRow("寂句", "読谷あかね")] });
+  const search = (query: string) => worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent(query)), env);
+  await withFetch((url, init) => {
+    if (url.hostname === "data.kouzu.in") { calls++; if (limited) return new Response("", { status: 429 }); }
+    return handler(url, init);
+  }, async () => {
+    await search("no such title anywhere");
+    assert.equal(calls, 1);
+    limited = true;
+    for (const query of ["寂句 - JACK-UP Yomitan Akane", "JACK-UP 寂句", "寂句"])
+      assert.equal(((await (await search(query)).json()) as any).tracks[0].provider, "Kugou");
+    assert.equal(calls, 2, "only the call that received the 429 reaches Muzo");
+  });
+});
+
+test("romanized names are verified against kana without guessing kanji", () => {
+  for (const [latin, japanese] of [
+    ["Gomennasai ga ienakute", "ごめんなさいが言えなくて"], ["Yomitan Akane", "読谷あかね"], ["Kasane Teto", "重音テト"],
+    ["Hoshimachi Suisei", "星街すいせい"], ["Yunosuke", "ゆのすけ"], ["Hakame", "はかめ"], ["Nayutan Seijin", "ナユタン星人"],
+    ["Tōkyō Shōjo", "とうきょう少女"], ["Zutto Mayonaka de Iinoni", "ずっと真夜中でいいのに"],
+    ["Hiiragi Magnetite", "柊マグネタイト"],
+  ] as const) assert.ok(isRomanizationOf(latin, japanese), latin);
+  for (const [latin, japanese] of [
+    ["HIMEHINA", "星街すいせい"], ["Mafumafu", "吉田夜世"], ["Miku", "ミ瑞"], ["Yunosuke", "読谷あかね"], ["Heize", "헤이즈"],
+  ] as const) assert.ok(!isRomanizationOf(latin, japanese), latin);
+  // Names like these once made a regular expression backtrack for seconds.
+  const started = performance.now();
+  for (const name of ["ラー".repeat(9), "漢あ".repeat(20), "っあ".repeat(20)])
+    for (const letters of ["r", "a"]) isRomanizationOf(letters.repeat(99) + "x", name);
+  assert.ok(performance.now() - started < 1000);
+  assert.equal(findRomanizedName(nameSpans("寂句 - JACK-UP Yomitan Akane"), "読谷あかね"), "Yomitan Akane");
+});
+
+// A new key per search gives each one its own cache.
+let searches = 0;
+const searchRows = async (query: string, rows: Parameters<typeof catalogs>[0]) => {
+  const env = { MUZO_API_KEY: "requested-names-" + searches++ };
+  let result: any[] = [];
+  await withFetch(catalogs(rows), async () => {
+    const response = await worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent(query)), env);
+    result = ((await response.json()) as { tracks: any[] }).tracks;
+  });
+  return result;
+};
+const named = (tracks: any[], provider: string) => tracks.filter(track => track.provider === provider).map(track => [track.title, track.artist]);
+
+test("a confirmed Japanese result is returned under the names Echo sent", async () => {
+  // Queries as Echo sent them on 2026-12-22 and 2026-12-23.
+  for (const [query, title, artist, expected] of [
+    ["テトリス - Tetoris Hiiragi Magnetite", "テトリス", "柊マグネタイト", ["テトリス - Tetoris", "Hiiragi Magnetite"]],
+    ["テトリス - Tetoris Hiiragi Magnetite •", "テトリス", "柊マグネタイト、重音テト", ["テトリス - Tetoris", "Hiiragi Magnetite"]],
+    ["寂句 - JACK-UP Yomitan Akane", "寂句", "読谷あかね", ["寂句 - JACK-UP", "Yomitan Akane"]],
+    ["ネハン (cu 重音テト) Yunosuke, 重音テト", "ネハン", "ゆのすけ、重音テト", ["ネハン (cu 重音テト)", "Yunosuke, 重音テト"]],
+    ["冷たいな - You're cold (feat. Kasane Teto) Gomennasai ga ienakute, Kasane Teto", "冷たいな", "ごめんなさいが言えなくて、重音テト",
+      ["冷たいな - You're cold (feat. Kasane Teto)", "Gomennasai ga ienakute, Kasane Teto"]],
+  ] as const) assert.deepEqual(named(await searchRows(query, { kugou: [kugouRow(title, artist)] }), "Kugou"), [expected], query);
+});
+
+test("covers, other versions and unconfirmed artists keep their catalog names", async () => {
+  for (const [query, title, artist] of [
+    ["テトリス - Tetoris Hiiragi Magnetite", "テトリス", "別の人、重音テト"],
+    ["テトリス - Tetoris Hiiragi Magnetite", "テトリス (Remix)", "柊マグネタイト"],
+    ["ビビデバ - BIBBIDIBA HIMEHINA", "ビビデバ", "星街すいせい"],
+    ["テトリス - Tetoris Hiiragi Magnetite", "テト", "柊マグネタイト"],
+    ["Tetoris テトリス", "テトリス", "柊マグネタイト"],
+    ["テトリス", "テトリス", "柊マグネタイト"],
+  ] as const) assert.deepEqual(named(await searchRows(query, { kugou: [kugouRow(title, artist)] }), "Kugou").filter(row => row[0] !== title || row[1] !== artist), [], query + artist);
+});
+
+test("a kanji-only artist needs Muzo's length and two agreeing catalogs", async () => {
+  const query = "寂句 - Override Yoshida Yasei";
+  const muzo = [muzoRow("aaaaaaaaaaa", "寂句 - Override", "Yoshida Yasei", 200)];
+  const kuwo = (artist: string, duration = 200) => [kuwoRow("寂句", artist, duration)];
+  const requested = [["寂句 - Override", "Yoshida Yasei"]];
+  const original = [["寂句", "吉田夜世"]];
+  const kugou = [kugouRow("寂句", "吉田夜世", 201)];
+  const both = await searchRows(query, { muzo, kugou, kuwo: kuwo("吉田夜世") });
+  assert.deepEqual(named(both, "Kugou"), requested);
+  assert.deepEqual(payloadOf(both.find(track => track.provider === "Muzo").id).fallbacks.map((item: any) => item.source).sort(), ["kugou", "kuwo"]);
+  assert.deepEqual(named(await searchRows(query, { muzo, kugou }), "Kugou"), original);
+  assert.deepEqual(named(await searchRows(query, { muzo, kugou, kuwo: kuwo("翻唱者") }), "Kugou"), original);
+  assert.deepEqual(named(await searchRows(query, { muzo, kugou, kuwo: kuwo("吉田夜世", 240) }), "Kugou"), original);
+  assert.deepEqual(named(await searchRows(query, { kugou, kuwo: kuwo("吉田夜世") }), "Kugou"), original);
+});
+
+test("a romanized Muzo result without FLAC plays the same recording from Kugou", async () => {
+  const env = { MUZO_API_KEY: "romanized-fallback" };
+  const handler = catalogs({
+    muzo: [muzoRow("uJLk7GSsW4o", "冷たいな - You're cold (feat. Kasane Teto)", "Gomennasai ga ienakute", 207)],
+    kugou: [kugouRow("冷たいな", "ごめんなさいが言えなくて、重音テト", 206)],
+  });
+  await withFetch((url, init) => {
+    if (url.pathname.endsWith("/stream/lossless")) return new Response("", { status: 404 });
+    if (url.hostname === "yy.kxwa.top") return Response.json({ url: "https://fs.kugou.com/a.flac" });
+    if (url.hostname === "fs.kugou.com") {
+      const flac = new Uint8Array(42);
+      flac.set([0x66, 0x4c, 0x61, 0x43]);
+      const info = (44100n << 44n) | (1n << 41n) | (15n << 36n) | (44100n * 206n);
+      for (let i = 0; i < 8; i++) flac[18 + i] = Number((info >> BigInt(56 - i * 8)) & 255n);
+      return new Response(flac, { status: 206, headers: { "Content-Range": "bytes 0-41/30000000" } });
+    }
+    return handler(url, init);
+  }, async () => {
+    const response = await worker.fetch(new Request("https://x.example/search?q=" +
+      encodeURIComponent("冷たいな - You're cold Gomennasai ga ienakute")), env);
+    const { tracks } = await response.json() as { tracks: any[] };
+    assert.deepEqual(tracks.map(track => [track.provider, track.artist]), [
+      ["Muzo", "Gomennasai ga ienakute"], ["Kugou", "Gomennasai ga ienakute"],
+    ]);
+    assert.deepEqual(payloadOf(tracks[0].id).fallbacks.map((item: any) => item.source), ["kugou"]);
+    const stream = await worker.fetch(new Request("https://x.example/stream/" + tracks[0].id), env);
+    assert.equal(stream.status, 200);
+    const { url, format } = await stream.json() as { url: string; format: string };
+    assert.equal(format, "flac");
+    assert.equal(payloadOf(decodeURIComponent(new URL(url).pathname.split("/").pop()!)).source, "kugou");
+  });
+});
+
+test("a cover is never linked through its title, length or synth voice", async () => {
+  const env = { MUZO_API_KEY: "covers" };
+  for (const [muzoArtist, kugouArtist] of [["HIMEHINA", "星街すいせい"], ["Someone, Kasane Teto", "読谷あかね、重音テト"], ["別の人, 重音テト", "読谷あかね、重音テト"]]) {
+    const row = { ...muzoRow("aaaaaaaaaaa", "寂句", ""), artists: muzoArtist!.split(", ").map(name => ({ name })) };
+    await withFetch(catalogs({ muzo: [row], kugou: [kugouRow("寂句", kugouArtist!)] }), async () => {
+      const { tracks } = await (await worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent("寂句 " + muzoArtist)), env)).json() as { tracks: any[] };
+      assert.deepEqual(payloadOf(tracks.find(track => track.provider === "Muzo").id).fallbacks, [], muzoArtist);
+    });
+  }
 });

@@ -93,9 +93,9 @@ test("root searches enabled providers without querying disabled ArcoD or Monochr
     const body = await response.json() as { tracks: unknown[] };
     assert.deepEqual(body.tracks, []);
     // Three progressively narrower query variants are tried serially when
-    // the providers return no relevant result. Each round queries five enabled sources.
-    assert.equal(requested.length, 15);
-    assert.equal(requested.filter(value => value === "data.kouzu.in/api/v1/ytm/search").length, 3);
+    // the providers return no relevant result. Each round queries the enabled sources, but Muzo only in the first.
+    assert.equal(requested.length, 13);
+    assert.equal(requested.filter(value => value === "data.kouzu.in/api/v1/ytm/search").length, 1);
     assert.equal(requested.filter(value => value === "music.163.com/api/search/get").length, 3);
     assert.equal(requested.filter(value => value === "music-api.gdstudio.xyz/api.php").length, 3);
     assert.ok(!requested.some(value => /arcod|monochrome/i.test(value)));
