@@ -18,6 +18,9 @@ import { KugouProvider } from './kugou.js';
 const HEDGE_DELAY_MS = 500;
 // How long a certain match waits for slower catalogs that could only add rows.
 const SEARCH_PATIENCE_MS = 1200;
+// Muzo is the preferred source, so both a search and a playback give it this
+// long before they settle for the same recording from another source.
+const MUZO_PATIENCE_MS = 2500;
 // Resolved CDN links are short-lived; /audio renews one that expires sooner.
 const READY_STREAM_TTL_MS = 8 * 60_000;
 const ALL_SOURCES = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
@@ -89,7 +92,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const others = Promise.all(searches.values());
     searches.set('joox', run('joox', () => this.joox.search(query, quality, atmos, others)));
     const all = Promise.all(searches.values()).then(() => {
-      console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings }));
+      console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings,
+        rows: Object.fromEntries([...rows].map(([source, found]) => [source, found.length])) }));
       // A quota or outage at one provider is otherwise invisible in the logs.
       for (const [provider, reason] of failures) console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
         provider, message: reason instanceof Error ? reason.message : String(reason) }));
@@ -100,7 +104,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const early = Promise.all([searches.get('kuwo'), searches.get('kugou')]).then(async () => {
       if (rows.size + failures.size < sources.length) onEarlyRows?.(collected());
       if (!isEnough) return false;
-      await new Promise(resolve => setTimeout(resolve, Math.max(0, SEARCH_PATIENCE_MS - (Date.now() - startedAt))));
+      const until = (ms: number) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms - (Date.now() - startedAt))));
+      await Promise.all([until(SEARCH_PATIENCE_MS), Promise.race([searches.get('muzo'), until(MUZO_PATIENCE_MS)])]);
       return rows.size + failures.size < sources.length && isEnough(collected());
     }).catch(() => false);
     const finished = await Promise.race([all.then(() => true), early.then(enough => enough ? false : all.then(() => true))]);
@@ -159,15 +164,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   async getStreamWithFallback(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
-    if (payload.source === 'muzo' && quality === 'LOSSLESS') {
-      // The same recording may be prepared already. It starts at once and
-      // leaves the Muzo credit unspent.
-      const prepared = freeCandidates(payload);
-      const streams = await Promise.all(prepared.map(candidate => this.readyStream(candidate)));
-      const index = streams.findIndex(Boolean);
-      if (index >= 0) return { stream: streams[index]!, upstreamId: this.encodePayload(prepared[index]!) };
-    }
-    return this.firstStream([payload, ...(payload.fallbacks ?? [])], quality, atmos);
+    const candidates = [payload, ...(payload.fallbacks ?? [])];
+    // Fallbacks are the same recording, so Muzo goes first wherever it has it.
+    if (quality === 'LOSSLESS') candidates.sort((a, b) => Number(b.source === 'muzo') - Number(a.source === 'muzo'));
+    return this.firstStream(candidates, quality, atmos);
   }
 
   /**
@@ -183,13 +183,16 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private firstStream(candidates: Array<Omit<TrackPayload, 'fallbacks'>>, quality: Quality, atmos: string, prepared = false): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const startedAt = Date.now();
     const attempts: Array<{ source: string; ms: number; ok: boolean }> = [];
-    let next = 0, running = 0, finished = false;
+    let next = 0, running = 0, finished = false, muzoRunning = false;
+    let held: { stream: QobuzStream; upstreamId: string } | undefined;
     let hedge: ReturnType<typeof setTimeout> | undefined;
+    let patience: ReturnType<typeof setTimeout> | undefined;
 
     return new Promise(resolve => {
       const finish = (result: { stream: QobuzStream; upstreamId: string } | null) => {
         finished = true;
         clearTimeout(hedge);
+        clearTimeout(patience);
         console.log(JSON.stringify({ level: 'info', code: 'STREAM_TIMING', prepared, ms: Date.now() - startedAt, attempts }));
         resolve(result);
       };
@@ -201,13 +204,21 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         if (running && candidate.source === 'muzo') return;
         next++;
         running++;
+        if (candidate.source === 'muzo') muzoRunning = true;
         const began = Date.now();
         const attempt = (async () => this.providerStream(candidate, quality, atmos))().catch(() => null).then(stream => {
           // A null is a source-specific 404, timeout, or malformed response.
           running--;
+          if (candidate.source === 'muzo') muzoRunning = false;
           if (finished) return;
           attempts.push({ source: candidate.source, ms: Date.now() - began, ok: !!stream });
-          if (stream) finish({ stream, upstreamId: this.encodePayload(candidate) });
+          const found = stream ? { stream, upstreamId: this.encodePayload(candidate) } : undefined;
+          const remaining = MUZO_PATIENCE_MS - (Date.now() - startedAt);
+          if (found && muzoRunning && quality === 'LOSSLESS' && remaining > 0) {
+            // Ready to step in the moment Muzo fails or takes too long.
+            held = found;
+            patience = setTimeout(() => finish(found), remaining);
+          } else if (found ?? held) finish((found ?? held)!);
           else startNext();
         });
         // Keep a paid Muzo lookup even if another source answers first.
