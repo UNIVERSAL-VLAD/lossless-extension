@@ -187,7 +187,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const publish = (rows: QobuzTrack[]): PublicTrack[] => {
           let relevant = filterRelevantSearchResults(query, rows);
           if (provider instanceof PrimaryFallbackProvider)
-            relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant)).slice(0, MAX_ROOT_RESULTS);
+            relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant), query).slice(0, MAX_ROOT_RESULTS);
           return relevant.flatMap(track => {
             try { return [normalizeTrack(track)]; } catch { return []; }
           });
@@ -287,6 +287,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // the same recording on another provider (see sameRecording).
         const resolved = await playbacks.run([upstreamId, quality, atmos].join("\u0000"),
           () => provider.getStreamWithFallback(upstreamId, quality, atmos));
+        if (!resolved) provider.logUnplayable(upstreamId);
         if (!resolved) throw notFound("selected search result is not playable");
         stream = resolved.stream;
         playbackUpstreamId = resolved.upstreamId;

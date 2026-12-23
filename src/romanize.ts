@@ -36,14 +36,34 @@ const LETTERS_PER_KANJI = 8;
 const MIN_KANA = 2;
 
 /** Singing-synth voices appear on thousands of unrelated songs and covers. */
-const VOICES = new Set([
-  "重音テト", "kasaneteto", "初音ミク", "hatsunemiku", "鏡音リン", "kagaminerin", "鏡音レン", "kagaminelen",
-  "鏡音リンレン", "巡音ルカ", "megurineluka", "kaito", "meiko", "gumi", "megpoidgumi", "ia", "可不", "kafu", "flower", "vflower",
-  "歌愛ユキ", "kaaiyuki", "音街ウナ", "otomachiuna", "結月ゆかり", "yuzukiyukari", "ずんだもん", "zundamon", "足立レイ", "adachirei",
-]);
+const VOICES = new Map<string, string[]>();
+// Every spelling of a voice is listed with the same Latin name.
+for (const [spelling, ...voices] of [
+  ["重音テト", "teto"], ["kasaneteto", "teto"], ["初音ミク", "miku"], ["hatsunemiku", "miku"],
+  ["鏡音リン", "rin"], ["kagaminerin", "rin"], ["鏡音レン", "len"], ["kagaminelen", "len"], ["鏡音リンレン", "rin", "len"],
+  ["巡音ルカ", "luka"], ["megurineluka", "luka"], ["kaito", "kaito"], ["meiko", "meiko"], ["gumi", "gumi"], ["megpoidgumi", "gumi"],
+  ["ia", "ia"], ["可不", "kafu"], ["kafu", "kafu"], ["flower", "flower"], ["vflower", "flower"], ["歌愛ユキ", "yuki"], ["kaaiyuki", "yuki"],
+  ["音街ウナ", "una"], ["otomachiuna", "una"], ["結月ゆかり", "yukari"], ["yuzukiyukari", "yukari"],
+  ["ずんだもん", "zundamon"], ["zundamon", "zundamon"], ["足立レイ", "rei"], ["adachirei", "rei"],
+] as Array<[string, ...string[]]>) VOICES.set(spelling, voices);
+
+function voicesOf(name: string): string[] {
+  return VOICES.get(normalizeTrackText(name).replace(/(?:sv|ai|v\d)$/u, "")) ?? [];
+}
 
 export function isSynthVoice(name: string): boolean {
-  return VOICES.has(normalizeTrackText(name).replace(/(?:sv|ai|v\d)$/u, ""));
+  return voicesOf(name).length > 0;
+}
+
+/** Synth voices named as artists or in a credit such as "(feat. 初音ミク)", in one spelling. */
+export function creditedVoices(title: string, artist?: string): string[] {
+  const credits = [...title.normalize("NFKC").matchAll(/[(\[【]\s*(?:feat|ft|featuring|with|w\/|cu)(?:\.|\s)\s*([^)\]】]*)/giu)];
+  return [...new Set([...splitArtists(artist), ...credits.flatMap(credit => splitArtists(credit[1]))].flatMap(voicesOf))];
+}
+
+/** Producers release one song with several voices. Those are different recordings. */
+export function voicesConflict(a: string[], b: string[]): boolean {
+  return a.length > 0 && b.length > 0 && !a.some(voice => b.includes(voice));
 }
 
 /**

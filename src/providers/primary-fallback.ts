@@ -1,6 +1,6 @@
 import type { Config } from '../config.js';
 import { coreTitle, normalizeTrackText } from '../normalize.js';
-import { isRomanizationOf, isSynthVoice, splitArtists } from '../romanize.js';
+import { creditedVoices, isRomanizationOf, isSynthVoice, splitArtists, voicesConflict } from '../romanize.js';
 import { TtlCache } from '../cache.js';
 import { keepAlive } from '../request-context.js';
 import { readShared, writeShared } from '../shared-cache.js';
@@ -119,20 +119,36 @@ export class PrimaryFallbackProvider implements QobuzProvider {
    * Comparison keys are computed once per track: doing it per pair is what
    * made large result sets exceed the Worker CPU limit.
    */
-  linkFallbacks(tracks: QobuzTrack[]): QobuzTrack[] {
+  linkFallbacks(tracks: QobuzTrack[], query = ''): QobuzTrack[] {
+    const wantedVoices = creditedVoices(query);
     const recordings = tracks.map(track => {
       const payload = this.decodeTrack(track.upstreamId);
-      return payload ? { payload, key: recordingKey(track) } : null;
+      return payload ? { payload, key: recordingKey(track, payload) } : null;
     });
     return tracks.map((track, index) => {
       const own = recordings[index];
       if (!own) return track;
       const fallbacks: Array<Omit<TrackPayload, 'fallbacks'>> = [];
       const used = new Set<string>([own.payload.source]);
-      for (const other of recordings) {
-        if (!other || used.has(other.payload.source) || !sameRecording(own.key, other.key)) continue;
+      // Muzo often leaves the voice out, while Echo's query still names it.
+      const key = own.key.voices.length ? own.key : { ...own.key, voices: wantedVoices };
+      const same = recordings.filter(other => other !== null && other !== own && sameRecording(key, other.key)) as Array<NonNullable<typeof own>>;
+      // With neither a length nor a voice to go by, versions sung by different voices cannot be told apart.
+      const unclear = !key.voices.length && key.duration === undefined &&
+        same.some(a => same.some(b => voicesConflict(a.key.voices, b.key.voices)));
+      const sharesVoice = (other: NonNullable<typeof own>) => Number(other.key.voices.some(voice => key.voices.includes(voice)));
+      const usable = unclear ? [] : same.sort((a, b) => sharesVoice(b) - sharesVoice(a));
+      for (const other of usable) {
+        if (used.has(other.payload.source)) continue;
         used.add(other.payload.source);
         const { fallbacks: _nested, ...payload } = other.payload;
+        fallbacks.push(payload);
+      }
+      // A second copy in the same catalog is the last resort when the first has no
+      // FLAC. Muzo is left out, because every lookup there costs a credit.
+      const copy = own.payload.source === 'muzo' ? undefined : usable.find(other => other.payload.source === own.payload.source && other.payload.id !== own.payload.id);
+      if (copy) {
+        const { fallbacks: _nested, ...payload } = copy.payload;
         fallbacks.push(payload);
       }
       return { ...track, upstreamId: this.encodePayload({ ...own.payload, fallbacks } as TrackPayload) };
@@ -265,7 +281,15 @@ export class PrimaryFallbackProvider implements QobuzProvider {
 
 
   hasFallback(trackId: string): boolean {
-    return !!this.decodeTrack(trackId)?.fallbacks?.length;
+    const payload = this.decodeTrack(trackId);
+    return !!payload?.fallbacks?.some(item => item.source !== payload.source);
+  }
+
+  /** Echo falls back to Opus here, so record what was tried and what was known about it. */
+  logUnplayable(trackId: string): void {
+    const payload = this.decodeTrack(trackId);
+    if (payload) console.warn(JSON.stringify({ level: 'warn', code: 'NO_PLAYABLE_SOURCE', source: payload.source, title: payload.title,
+      artist: payload.artist, duration: payload.duration ?? null, fallbacks: (payload.fallbacks ?? []).map(item => item.source) }));
   }
 
   isMuzoTrack(trackId: string): boolean {
@@ -337,19 +361,20 @@ function isValidPayload(value: any): value is Omit<TrackPayload, 'fallbacks'> {
 
 type RecordingKey = { isrc: string; title: string; core: string; artists: string[]; voices: string[]; duration?: number };
 
-function recordingKey(track: QobuzTrack): RecordingKey {
+/** The payload keeps the catalog's own names, which may credit a voice that the requested names leave out. */
+function recordingKey(track: QobuzTrack, catalog: { title: string; artist?: string }): RecordingKey {
   const names = splitArtists(track.artist);
   return {
     isrc: normalizeIsrc(track.isrc), title: normalizeTrackText(track.title),
     core: normalizeTrackText(coreTitle(track.title)), artists: names.filter(name => !isSynthVoice(name)).flatMap(artistTokens),
-    voices: names.filter(isSynthVoice).flatMap(artistTokens), duration: track.duration,
+    voices: creditedVoices(catalog.title, catalog.artist), duration: track.duration,
   };
 }
 
 /** Remixes, covers and live versions keep a different title, artist or duration and are never linked. */
 function sameRecording(a: RecordingKey, b: RecordingKey): boolean {
   if (a.isrc && b.isrc) return a.isrc === b.isrc;
-  if (!a.core || a.core !== b.core) return false;
+  if (!a.core || a.core !== b.core || voicesConflict(a.voices, b.voices)) return false;
   // A synth voice such as 重音テト also sings covers, so it is proof only when
   // neither catalog names anyone else.
   const [mine, theirs] = a.artists.length || b.artists.length ? [a.artists, b.artists] : [a.voices, b.voices];
@@ -358,8 +383,8 @@ function sameRecording(a: RecordingKey, b: RecordingKey): boolean {
     if (!mine.some(x => theirs.some(y => isRomanizationOf(x, y) || isRomanizationOf(y, x)))) return false;
     if (a.duration === undefined || b.duration === undefined) return false;
   }
-  // Titles that differ only by credits or a translation also need matching durations.
-  if (a.duration === undefined || b.duration === undefined) return a.title === b.title;
+  // Muzo does not always state a length. The same title, artist and voice are enough then.
+  if (a.duration === undefined || b.duration === undefined) return true;
   const tolerance = Math.max(4, Math.round(Math.max(a.duration, b.duration) * 0.03));
   return Math.abs(a.duration - b.duration) <= tolerance;
 }

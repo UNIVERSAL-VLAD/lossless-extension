@@ -28,7 +28,7 @@ export class MuzoProvider implements QobuzProvider {
       if (isRecord(section) && Array.isArray(section.items))
         for (const item of section.items) if (isRecord(item) && item.type === 'song') rows.push(item);
     }
-    const seen = new Set<string>();
+    const seen = new Map<string, QobuzTrack>();
     const tracks = rows.flatMap((row): QobuzTrack[] => {
       const subtitle = stringValue(row.subtitle);
       const id = stringValue(row.videoId) ?? stringValue(row.id);
@@ -38,18 +38,24 @@ export class MuzoProvider implements QobuzProvider {
       // Search responses can label a video as a song and put the generic
       // "Video" label in subtitle/artist instead of a real performer.
       if (isVideoResult(row, subtitle, suppliedArtist)) return [];
-      if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title || seen.has(id)) return [];
-      seen.add(id);
+      if (!id || !/^[A-Za-z0-9_-]{11}$/.test(id) || !title) return [];
+      const duration = positive(row.durationSeconds) ?? parseDuration(row.duration) ?? parseDuration(subtitle?.split(/[•·]/).pop());
+      const known = seen.get(id);
+      if (known) {
+        // The top result repeats a listed song, often without its length.
+        known.duration ??= duration;
+        return [];
+      }
       const subtitleArtist = subtitle?.replace(/^Song\s*[•·]\s*/i, '').split(/[•·]/)[0]?.trim();
       const artist = suppliedArtist ?? (isGenericArtistLabel(subtitleArtist) ? undefined : subtitleArtist);
-      const duration = Number(row.durationSeconds);
       const thumbs = Array.isArray(row.thumbnails) ? row.thumbnails : [];
       const artworkURL = thumbs.filter(isRecord).map(x => stringValue(x.url)).find((x): x is string => !!x && safeHttps(x));
-      return [{
+      const track: QobuzTrack = {
         upstreamId: 'muzo:' + id, title, artist: artist || undefined,
-        duration: Number.isFinite(duration) && duration > 0 ? duration : parseDuration(row.duration),
-        artworkURL, format: 'flac', audioQuality: 'LOSSLESS',
-      }];
+        duration, artworkURL, format: 'flac', audioQuality: 'LOSSLESS',
+      };
+      seen.set(id, track);
+      return [track];
     });
     if (!tracks.length) logEmptySearch(body, rows.length);
     return tracks;
@@ -258,6 +264,10 @@ function artistNames(value: unknown): string | undefined {
     return names.length ? names.join(', ') : undefined;
   }
   return isRecord(value) ? stringValue(value.name) : stringValue(value);
+}
+function positive(value: unknown): number | undefined {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? n : undefined;
 }
 function parseDuration(value: unknown): number | undefined {
   if (typeof value !== 'string') return undefined;
