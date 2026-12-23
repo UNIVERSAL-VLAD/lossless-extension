@@ -114,8 +114,8 @@ We tried these and removed them from the add-on.
 
 | Source | Why it was removed |
 |---|---|
-| **Monochrome** | Songs kept pausing to load, and the service sometimes failed. |
-| **ArcoD** | The service and its playback were not reliable. |
+| **Monochrome** | Too many people were using its public access, so the service closed it. |
+| **ArcoD** | Its server has been turned off for some time. |
 | **Qobuz-DL** | The service refused our requests. |
 | **Soundfean** | The service refused our requests. |
 | **LastBabe** | The service was offline. |
