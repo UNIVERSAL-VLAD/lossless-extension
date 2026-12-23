@@ -377,3 +377,53 @@ test("a cover is never linked through its title, length or synth voice", async (
     });
   }
 });
+
+test("a Muzo result without FLAC or length is linked to the version with the requested voice", async () => {
+  // As logged on 2026-12-23: Muzo answered 404 for this song and nothing else was tried.
+  const query = "嘘HOLIC - LIEHOLIC (cu HATSUNE MIKU) yuugen";
+  const row = { type: "song", videoId: "LkW_aRJJeyQ", title: "嘘HOLIC - LIEHOLIC (feat. HATSUNE MIKU)", artists: [{ name: "yuugen" }] };
+  const kugou = [
+    { ...kugouRow("嘘HOLIC (feat. 重音テト)", "yuugen、重音テト", 180), hash: "c".repeat(32) },
+    { ...kugouRow("嘘HOLIC (feat. 初音ミク)", "yuugen、初音ミク", 180), hash: "d".repeat(32) },
+    { ...kugouRow("嘘HOLIC (Instrumental)", "yuugen", 180), hash: "e".repeat(32) },
+  ];
+  for (const muzo of [[row], [{ ...row, title: "嘘HOLIC - LIEHOLIC" }], [{ ...row, durationSeconds: 181 }]]) {
+    const tracks = await searchRows(query, { muzo, kugou });
+    const top = payloadOf(tracks[0].id);
+    assert.equal(top.source, "muzo");
+    assert.equal(top.fallbacks.length, 1);
+    assert.match(top.fallbacks[0].id, /^kugou:d{32}:/);
+  }
+  // Without Muzo, the requested voice comes first and carries the names Echo sent.
+  const [first] = await searchRows(query, { kugou });
+  assert.match(payloadOf(first.id).id, /^kugou:d{32}:/);
+  assert.deepEqual([first.title, first.artist], ["嘘HOLIC - LIEHOLIC (cu HATSUNE MIKU)", "yuugen"]);
+  // Nothing says which voice is meant, so neither version is chosen.
+  const unclear = await searchRows("嘘HOLIC yuugen", { muzo: [{ ...row, title: "嘘HOLIC" }], kugou });
+  assert.deepEqual(payloadOf(unclear.find(track => track.provider === "Muzo").id).fallbacks, []);
+});
+
+test("a second copy in the same catalog is kept as the last resort", async () => {
+  const tracks = await searchRows("マシュマロ DECO*27", {
+    kugou: [kugouRow("マシュマロ", "DECO*27、初音ミク"), { ...kugouRow("マシュマロ", "DECO*27、初音ミク"), hash: "c".repeat(32) }],
+    kuwo: [kuwoRow("マシュマロ", "DECO*27")],
+  });
+  const kugou = payloadOf(tracks.find(track => track.provider === "Kugou").id);
+  assert.deepEqual(kugou.fallbacks.map((item: any) => item.source), ["kuwo", "kugou"]);
+});
+
+test("one shared artist is enough when a catalog lists more of them", async () => {
+  for (const [query, title, artist, expected] of [
+    ["嘘HOLIC - LIEHOLIC (cu HATSUNE MIKU) yuugen", "嘘HOLIC (feat. 初音ミク)", "yuugen&初音ミク", ["嘘HOLIC - LIEHOLIC (cu HATSUNE MIKU)", "yuugen"]],
+    ["嘘HOLIC - LIEHOLIC yuugen", "嘘HOLIC", "別の人&yuugen", ["嘘HOLIC - LIEHOLIC", "yuugen"]],
+    ["Overclocked (cu Kasane Teto) DryftiN", "Overclocked", "DryftiN&重音テト", ["Overclocked (cu Kasane Teto)", "DryftiN"]],
+    ["emotion engine (cu Kaiyko) Dazegxd", "emotion engine", "Kaiyko&Dazegxd", ["emotion engine (cu Kaiyko)", "Dazegxd"]],
+    // No shared artist, or another version, keeps the catalog names.
+    ["Overclocked (cu Kasane Teto) DryftiN", "Overclocked", "Someone&重音テト", ["Overclocked", "Someone, 重音テト"]],
+    ["Overclocked DryftiN", "Overclocked (Remix)", "DryftiN&Someone", ["Overclocked (Remix)", "DryftiN, Someone"]],
+  ] as const) assert.deepEqual(named(await searchRows(query, { kuwo: [kuwoRow(title, artist)] }), "Kuwo"), [expected], query + artist);
+  const tracks = await searchRows("嘘HOLIC - LIEHOLIC (cu HATSUNE MIKU) yuugen", {
+    muzo: [muzoRow("LkW_aRJJeyQ", "嘘HOLIC - LIEHOLIC (feat. HATSUNE MIKU)", "yuugen")], kuwo: [kuwoRow("嘘HOLIC (feat. 初音ミク)", "yuugen&初音ミク")],
+  });
+  assert.deepEqual(payloadOf(tracks[0].id).fallbacks.map((item: any) => item.source), ["kuwo"]);
+});

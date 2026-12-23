@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
+import { creditedVoices, voicesConflict } from "./romanize.js";
 import type { PublicTrack, QobuzStream, QobuzTrack, Quality } from "./types.js";
 
 const DEFAULT_ID_SECRET = "lossless-extension-track-id-v1";
@@ -121,6 +122,7 @@ function rankSearchResults<T extends { title: string; artist?: string }>(query: 
   const allWords = words(query);
   const queryWords = primary ? allWords : words(query.normalize("NFKC").replace(CREDIT, " "));
   const wantsVersion = VERSION.test(query.normalize("NFKC"));
+  const wantedVoices = creditedVoices(query);
 
   const ranked = tracks.map((track, index) => {
     const fullTitle = words(track.title);
@@ -146,7 +148,8 @@ function rankSearchResults<T extends { title: string; artist?: string }>(query: 
       else if (hasPhrase(artistWords, queryWords)) rank = 1;
     }
     const otherVersion = !wantsVersion && VERSION.test(track.title.normalize("NFKC"));
-    return { track, index, rank, artistMatches, coverage, otherVersion };
+    const otherVoice = voicesConflict(wantedVoices, creditedVoices(track.title, track.artist));
+    return { track, index, rank, artistMatches, coverage, otherVersion, otherVoice };
   }).filter(item => item.rank > 0);
 
   const best = Math.max(0, ...ranked.map(item => item.rank));
@@ -156,7 +159,7 @@ function rankSearchResults<T extends { title: string; artist?: string }>(query: 
     .filter(item => item.rank > 1 || best === 1)
     .filter(item => primary || best < 5 || item.rank > 2)
     .sort((a, b) => b.rank - a.rank || Number(b.artistMatches) - Number(a.artistMatches) ||
-      Number(a.otherVersion) - Number(b.otherVersion) ||
+      Number(a.otherVersion) - Number(b.otherVersion) || Number(a.otherVoice) - Number(b.otherVoice) ||
       // Covers often repeat the translated title that Echo appends, so for a
       // native title that overlap says nothing about being the original.
       (primary ? 0 : b.coverage - a.coverage) || a.index - b.index);

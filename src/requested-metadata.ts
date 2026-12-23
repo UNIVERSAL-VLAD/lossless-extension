@@ -1,13 +1,14 @@
 import { coreTitle, isAlternateVersion, normalizeTrackText, searchTrackIdentity } from "./normalize.js";
-import { findRomanizedName, hasKnownReading, isSynthVoice, nameSpans, splitArtists } from "./romanize.js";
+import { creditedVoices, findRomanizedName, hasKnownReading, isSynthVoice, nameSpans, splitArtists, voicesConflict } from "./romanize.js";
 import type { QobuzTrack } from "./types.js";
 
 /**
  * Echo sends "<title> <artist>" and drops a result whose names are written
- * differently from its library entry ("柊マグネタイト" for "Hiiragi Magnetite").
- * Once a native-script result is confirmed to be the requested song, return it
- * under the names Echo sent. Everything else keeps its catalog names, because a
- * cover returned under the original artist's name would play the wrong song.
+ * differently from its library entry ("柊マグネタイト" for "Hiiragi Magnetite", or
+ * an extra artist). Once a result has the requested title and at least one
+ * requested artist, return it under the names Echo sent. Everything else keeps
+ * its catalog names, because a cover returned under the original artist's name
+ * would play the wrong song.
  */
 export function withRequestedMetadata(query: string, tracks: QobuzTrack[]): QobuzTrack[] {
   const text = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
@@ -16,14 +17,15 @@ export function withRequestedMetadata(query: string, tracks: QobuzTrack[]): Qobu
   const wantedText = normalizeTrackText(text);
   const exact = exactRequest(text, tracks);
   const agreed = exact ? agreedArtist(exact, tracks) : undefined;
+  const wantedVoices = creditedVoices(text);
 
   return tracks.map(track => {
-    if (!NATIVE.test(track.artist ?? "") || (!wantsVersion && isAlternateVersion(track.title))) return track;
+    if (!track.artist || voicesConflict(wantedVoices, creditedVoices(track.title, track.artist)) || (!wantsVersion && isAlternateVersion(track.title))) return track;
     const title = normalizeTrackText(coreTitle(track.title));
-    if (!NATIVE.test(title) || !wantedText.startsWith(title)) return track;
+    if (!title || !wantedText.startsWith(title)) return track;
 
     const spelled = splitArtists(track.artist).filter(name => !isSynthVoice(name))
-      .map(name => findRomanizedName(spans, name)).find(Boolean);
+      .map(name => NATIVE.test(name) ? findRomanizedName(spans, name) : findLatinName(text, spans, name)).find(Boolean);
     if (spelled) {
       const request = exact ?? splitAt(text, spelled);
       // The same artist may have another song whose title is only a part of this one.
@@ -69,12 +71,19 @@ function exactRequest(text: string, tracks: QobuzTrack[]): (Request & { track: Q
   return undefined;
 }
 
+/** An artist the catalog lists in Latin letters too, when the query's artist part starts with that name. */
+function findLatinName(text: string, spans: ReturnType<typeof nameSpans>, name: string): string | undefined {
+  const key = normalizeTrackText(name);
+  const found = key ? spans.find(span => span.key === key)?.text : undefined;
+  return found && /^\s*(?:$|[,&、•·])/u.test(text.slice(text.lastIndexOf(found) + found.length)) ? found : undefined;
+}
+
 /** Without a Muzo row, the title ends where the confirmed artist name begins. */
 function splitAt(text: string, name: string): Request | undefined {
   const start = text.lastIndexOf(name);
   const title = text.slice(0, start).trim();
   // After a comma the name is a second artist, so the start is unknown.
-  return start > 0 && NATIVE.test(title) && !/[,&、(\[]$/u.test(title)
+  return start > 0 && !/[,&、(\[]$/u.test(title)
     ? { title: title.replace(/\s+[-–—|]$/u, ""), artist: tidyArtist(text.slice(start)) } : undefined;
 }
 
