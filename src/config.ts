@@ -2,18 +2,8 @@ export interface Config {
   host: string;
   port: number;
   requestTimeoutMs: number;
-  upstreamRetries: number;
   cacheTtlMs: number;
-  provider: "monochrome";
-  apiBaseUrl?: string;
-  lastBabeBaseUrl?: string;
-  monochromeBaseUrl?: string;
-  deezerBaseUrl?: string;
-  eljohnzcBaseUrl?: string;
-  instableBaseUrl?: string;
-  qobuzMirrorBaseUrl?: string;
   neteaseBaseUrl?: string;
-  jamendoClientId?: string;
   muzoApiKey?: string;
   qobuzIdSecret?: string;
 }
@@ -30,18 +20,8 @@ export function loadConfig(env: Environment = process.env): Config {
     host: env.HOST ?? "0.0.0.0",
     port: positiveInt(env, "PORT", Number(env.X_ZOHO_CATALYST_LISTEN_PORT) || Number(env.SERVER_PORT) || 3000),
     requestTimeoutMs: positiveInt(env, "REQUEST_TIMEOUT_MS", 6000),
-    upstreamRetries: positiveInt(env, "UPSTREAM_RETRIES", 1),
     cacheTtlMs: positiveInt(env, "CACHE_TTL_SECONDS", 300) * 1000,
-    provider: "monochrome",
-    apiBaseUrl: env.QOBUZ_API_BASE_URL ?? env.QOBUZ_UPSTREAM_BASE_URL ?? "https://qobuz-dll.foreyou.workers.dev",
-    lastBabeBaseUrl: env.LASTBABE_BASE_URL ?? "https://lastbabe.velixir.run",
-    monochromeBaseUrl: env.MONOCHROME_BASE_URL ?? "https://tracks.monochrome.st",
-    deezerBaseUrl: env.DEEZER_BASE_URL ?? "https://dzr.tabs-vs-spaces.wtf",
-    eljohnzcBaseUrl: env.ELJOHNZC_BASE_URL ?? "https://eljohnzc-addon.de.deplexo.com/4433c7caff7fd070309e",
-    instableBaseUrl: env.INSTABLE_BASE_URL ?? "https://instable.arcod.xyz",
-    qobuzMirrorBaseUrl: env.QOBUZ_MIRROR_BASE_URL ?? "https://soundfean-musics.onrender.com/a",
     neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
-    jamendoClientId: env.JAMENDO_CLIENT_ID,
     muzoApiKey: env.MUZO_API_KEY,
     qobuzIdSecret: env.QOBUZ_ID_SECRET,
   };

@@ -6,7 +6,6 @@ compatibility_flags = ["nodejs_compat"]
 [vars]
 CACHE_TTL_SECONDS = "300"
 REQUEST_TIMEOUT_MS = "6000"
-UPSTREAM_RETRIES = "1"
 
 # Separates cached results of different deployments.
 [version_metadata]

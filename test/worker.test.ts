@@ -53,22 +53,7 @@ test("root audio proxy does not misroute NetEase tracks through the Muzo-only ha
   }
 });
 
-test("Monochrome stream returns its CDN URL directly without a Worker audio proxy", async () => {
-  const id = normalizeTrack({ upstreamId: "123456789", title: "Test track" }).id;
-  const response = await worker.fetch(
-    new Request(`https://addon.example/c/stream/${encodeURIComponent(id)}?quality=lossless`),
-    { MUZO_API_KEY: "test-muzo-key" },
-  );
-
-  assert.equal(response.status, 200);
-  const stream = await response.json() as { url: string; format: string };
-  assert.equal(stream.format, "flac");
-  assert.equal(stream.url, "https://tracks.monochrome.st/track/123456789");
-  assert.notEqual(new URL(stream.url).hostname, "addon.example");
-  assert.doesNotMatch(stream.url, /\/audio\//);
-});
-
-test("root searches enabled providers without querying disabled ArcoD or Monochrome", async () => {
+test("root searches only the five supported providers", async () => {
   const originalFetch = globalThis.fetch;
   const requested: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -168,20 +153,11 @@ test("root uses JOOX after Muzo and NetEase return no results", async () => {
 
 test("all provider letter routes expose independent addon manifests", async () => {
   const expected = [
-    ["a", "com.EchoMusic.qobuz.qobuzdl", "Qobuz-DL"],
-    ["b", "com.EchoMusic.qobuz.lastbabe", "LastBabe"],
-    ["c", "com.EchoMusic.qobuz.monochrome", "Monochrome Lossless"],
-    ["d", "com.EchoMusic.qobuz.deezer", "Deezer"],
-    ["e", "com.EchoMusic.qobuz.eljohnzc", "Eljohnzc"],
-    ["f", "com.EchoMusic.qobuz.instable", "Instable"],
     ["g", "com.EchoMusic.qobuz.netease", "NetEase"],
-    ["h", "com.EchoMusic.qobuz.arcod", "ArcoD"],
-    ["i", "com.EchoMusic.qobuz.soundfean", "Soundfean"],
-    ["j", "com.EchoMusic.qobuz.audius", "Audius Original FLAC"],
-    ["k", "com.EchoMusic.qobuz.archive", "Internet Archive FLAC"],
-    ["l", "com.EchoMusic.qobuz.jamendo", "Jamendo FLAC"],
     ["m", "com.EchoMusic.qobuz.joox", "JOOX FLAC"],
     ["n", "com.EchoMusic.qobuz.muzo", "Muzo Data FLAC"],
+    ["s", "com.EchoMusic.qobuz.kuwo", "Kuwo FLAC"],
+    ["t", "com.EchoMusic.qobuz.kugou", "Kugou FLAC"],
   ] as const;
 
   for (const [letter, id, name] of expected) {
@@ -193,6 +169,14 @@ test("all provider letter routes expose independent addon manifests", async () =
     const file = await worker.fetch(new Request(`https://addon.example/${letter}/manifest.json`), {});
     assert.equal(file.status, 200, `/${letter}/manifest.json`);
   }
+});
+
+test("letter routes of removed providers no longer exist", async () => {
+  for (const letter of "abcdefhijkl")
+    for (const path of ["", "/manifest.json", "/search?q=test", "/web"]) {
+      const response = await worker.fetch(new Request(`https://addon.example/${letter}${path}`), {});
+      assert.equal(response.status, 404, `/${letter}${path}`);
+    }
 });
 
 test("NetEase route root and manifest remain available", async () => {
@@ -210,47 +194,6 @@ test("NetEase route root and manifest remain available", async () => {
 });
 
 
-test("Monochrome diagnostic measures sequential 256 KB and 1 MB transfers", async () => {
-  const originalFetch = globalThis.fetch;
-  const id = normalizeTrack({ upstreamId: "987654321", title: "Diagnostic transfer test" }).id;
-  const receivedRanges: string[] = [];
-
-  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
-    receivedRanges.push(new Headers(init?.headers).get("Range") ?? "");
-    const range = receivedRanges.at(-1);
-    const length = range === "bytes=0-262143" ? 256 * 1024 : 1024 * 1024;
-    return new Response(new Uint8Array(length), {
-      status: 206,
-      headers: {
-        "Content-Type": "application/octet-stream",
-        "Content-Length": String(length),
-        "Content-Range": `bytes 0-${length - 1}/2000000`,
-        "Accept-Ranges": "bytes",
-      },
-    });
-  }) as typeof fetch;
-
-  try {
-    const response = await worker.fetch(
-      new Request(`https://addon.example/c/debug/monochrome/${encodeURIComponent(id)}`),
-      {},
-    );
-    assert.equal(response.status, 200);
-    const body = await response.json() as { ok: boolean; probes: Array<{ status: number; targetBytes: number; bytesReceived: number }> };
-    assert.equal(body.ok, true);
-    assert.deepEqual(receivedRanges, ["bytes=0-262143", "bytes=0-1048575"]);
-    assert.equal(body.probes[0]?.status, 206);
-    assert.equal(body.probes[0]?.targetBytes, 256 * 1024);
-    assert.equal(body.probes[0]?.bytesReceived, 256 * 1024);
-    assert.equal(body.probes[1]?.status, 206);
-    assert.equal(body.probes[1]?.targetBytes, 1024 * 1024);
-    assert.equal(body.probes[1]?.bytesReceived, 1024 * 1024);
-  } finally {
-    globalThis.fetch = originalFetch;
-  }
-});
-
-
 test("NetEase browser page uses isolated NetEase search and stream routes", async () => {
   const response = await worker.fetch(new Request("https://addon.example/g/web"), {});
   assert.equal(response.status, 200);
@@ -261,21 +204,6 @@ test("NetEase browser page uses isolated NetEase search and stream routes", asyn
   assert.doesNotMatch(html, /xhr\('\/search\?/);
   assert.doesNotMatch(html, /xhr\('\/stream\//);
 });
-
-test("ArcoD browser page uses isolated ArcoD search and stream routes", async () => {
-  const response = await worker.fetch(new Request("https://addon.example/h/web"), {});
-  assert.equal(response.status, 200);
-  assert.match(response.headers.get("Content-Type") ?? "", /text\/html/);
-  assert.match(response.headers.get("Cache-Control") ?? "", /no-store/);
-  const html = await response.text();
-  assert.match(html, /Echo Music · ArcoD FLAC/);
-  assert.match(html, /Search and stream music from ArcoD/);
-  assert.match(html, /xhr\('\/h\/search\?/);
-  assert.match(html, /xhr\('\/h\/stream\//);
-  assert.doesNotMatch(html, /xhr\('\/search\?/);
-  assert.doesNotMatch(html, /xhr\('\/stream\//);
-});
-
 
 test("NetEase stream diagnostics accept raw numeric track IDs", async () => {
   const originalFetch = globalThis.fetch;

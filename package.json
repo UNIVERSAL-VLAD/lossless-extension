@@ -19,6 +19,19 @@
     "deploy:worker": "npx wrangler@latest deploy",
     "test": "tsx --test test/*.test.ts test/**/*.test.ts"
   },
+  "cloudflare": {
+    "bindings": {
+      "MUZO_API_KEY": {
+        "description": "Your free Muzo key. Get it at [data.kouzu.in](https://data.kouzu.in/). It starts with `muzo_live_`."
+      },
+      "CACHE_TTL_SECONDS": {
+        "description": "Leave this as it is."
+      },
+      "REQUEST_TIMEOUT_MS": {
+        "description": "Leave this as it is."
+      }
+    }
+  },
   "dependencies": {},
   "devDependencies": {
     "@types/node": "^22.0.0",
