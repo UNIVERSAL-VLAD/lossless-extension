@@ -148,7 +148,7 @@ test("root provider falls through to official NetEase search and wraps its track
   } finally { globalThis.fetch = originalFetch; }
 });
 
-test("root never falls back to the disabled Monochrome provider or to an MP3", async () => {
+test("root never falls back to the removed Monochrome provider or to an MP3", async () => {
   const originalFetch = globalThis.fetch;
   const calls: string[] = [];
   globalThis.fetch = (async (input: RequestInfo | URL) => {

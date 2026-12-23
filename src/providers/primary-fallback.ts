@@ -6,7 +6,6 @@ import { keepAlive } from '../request-context.js';
 import { readShared, writeShared } from '../shared-cache.js';
 import { SingleFlight } from '../single-flight.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
-import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
 import { JooxProvider } from './joox.js';
 import { MuzoProvider } from './muzo.js';
@@ -48,9 +47,8 @@ export type TrackPayload = {
 
 /**
  * Root search index aggregates results from Muzo, Kuwo, Kugou, NetEase, and JOOX.
- * ArcoD and Monochrome remain available on their isolated letter routes.
  */
-export class PrimaryFallbackProvider extends MonochromeProvider implements QobuzProvider {
+export class PrimaryFallbackProvider implements QobuzProvider {
   private readonly netease: NeteaseProvider;
   private readonly joox: JooxProvider;
   private readonly muzo: MuzoProvider;
@@ -60,7 +58,6 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private readonly resolving = new SingleFlight<QobuzStream | null>();
 
   constructor(config: Config) {
-    super(config);
     this.netease = new NeteaseProvider(config);
     this.joox = new JooxProvider();
     this.muzo = new MuzoProvider(config.muzoApiKey);
@@ -367,43 +364,6 @@ function sameRecording(a: RecordingKey, b: RecordingKey): boolean {
   return Math.abs(a.duration - b.duration) <= tolerance;
 }
 
-export function selectMonochromeMatch(wanted: TrackPayload, candidates: QobuzTrack[]): QobuzTrack | null {
-  const wantedIsrc = normalizeIsrc(wanted.isrc);
-  const wantedTitle = normalizeTrackText(wanted.title);
-  const wantedArtists = artistTokens(wanted.artist);
-  const wantedDuration = wanted.duration;
-
-  const scored = candidates.flatMap(candidate => {
-    const candidateIsrc = normalizeIsrc(candidate.isrc);
-    if (wantedIsrc && candidateIsrc) {
-      return wantedIsrc === candidateIsrc ? [{ candidate, score: 1000 }] : [];
-    }
-
-    const candidateTitle = normalizeTrackText(candidate.title);
-    const candidateArtists = artistTokens(candidate.artist);
-    const artistMatch = wantedArtists.length > 0 &&
-      wantedArtists.some(artist => candidateArtists.includes(artist));
-    const titleMatch = wantedTitle.length > 0 && candidateTitle === wantedTitle;
-    const durationDifference = wantedDuration !== undefined && candidate.duration !== undefined
-      ? Math.abs(wantedDuration - candidate.duration)
-      : undefined;
-    const durationMatches = durationDifference !== undefined &&
-      durationDifference <= Math.max(4, Math.round(wantedDuration! * 0.03));
-
-    if (titleMatch && (!wantedArtists.length || artistMatch) &&
-        (durationDifference === undefined || durationMatches)) {
-      return [{ candidate, score: 500 - (durationDifference ?? 0) }];
-    }
-    if (!titleMatch && artistMatch && durationMatches) {
-      return [{ candidate, score: 300 - (durationDifference ?? 0) }];
-    }
-    return [];
-  });
-
-  scored.sort((a, b) => b.score - a.score);
-  return scored[0]?.candidate ?? null;
-}
-
 function artistTokens(value?: string): string[] {
   if (!value) return [];
   return value.split(/[,;、/&+]\s*/u)
@@ -424,4 +384,3 @@ function normalizeIsrc(value?: string): string {
   return (value ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
 }
 
-export { normalizeTrackText };
