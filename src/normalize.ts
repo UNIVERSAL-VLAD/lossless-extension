@@ -2,6 +2,8 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import { creditedVoices, voicesConflict } from "./romanize.js";
 import type { PublicTrack, QobuzStream, QobuzTrack, Quality } from "./types.js";
 
+// Only catches damaged IDs. An ID names a catalog track and never a URL, so this
+// value does not have to be secret; /audio links are signed with a private key.
 const DEFAULT_ID_SECRET = "lossless-extension-track-id-v1";
 
 export function publicId(

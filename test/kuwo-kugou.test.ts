@@ -82,7 +82,7 @@ test('Kuwo audio proxy reuses the URL resolved by /stream instead of resolving t
     return new Response(null, { status: 404 });
   }) as typeof fetch;
   try {
-    const env = { QOBUZ_ID_SECRET: 'test-secret' };
+    const env = {};
     const search = await worker.fetch(new Request('https://example.workers.dev/s/search?q=Playback&quality=LOSSLESS'), env);
     const data = await search.json() as { tracks: Array<{ id: string }> };
     assert.equal(data.tracks.length, 1);
@@ -245,7 +245,7 @@ test('Kuwo and Kugou reject short previews when catalog duration is known', asyn
 });
 
 test('Kuwo and Kugou are registered as separate Echo addon routes', async () => {
-  const env = { QOBUZ_ID_SECRET: 'test-secret' };
+  const env = {};
   const kuwo = await worker.fetch(new Request('https://example.workers.dev/s'), env);
   const kugou = await worker.fetch(new Request('https://example.workers.dev/t'), env);
   assert.equal(kuwo.status, 200);
@@ -272,7 +272,7 @@ test('Kuwo turns backslash/slash runs between artists into commas', async () => 
 
 
 test('root addon manifest remains available after enabling Kugou fallback', async () => {
-  const env = { QOBUZ_ID_SECRET: 'test-secret', MUZO_API_KEY: 'test-key' };
+  const env = { MUZO_API_KEY: 'test-key' };
   const response = await worker.fetch(new Request('https://example.workers.dev/manifest.json'), env);
   assert.equal(response.status, 200);
   const manifest = await response.json() as { name?: string; resources?: string[] };
