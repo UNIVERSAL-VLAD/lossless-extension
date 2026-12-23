@@ -3,13 +3,14 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 const API_URL = 'https://music-api.gdstudio.xyz/api.php';
 const SITE_URL = 'https://music.gdstudio.xyz/';
 const TIMEOUT_MS = 8000;
+const ARTWORK_GRACE_MS = 150;
 const FLAC_SIGNATURE = [0x66, 0x4c, 0x61, 0x43];
 const artworkCache = new Map<string, string>();
 
 type Row = Record<string, unknown>;
 
 export class JooxProvider implements QobuzProvider {
-  async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
+  async search(query: string, _quality: Quality, _atmos: string, artworkUntil?: Promise<unknown>): Promise<QobuzTrack[]> {
     const body = await this.request({
       types: 'search',
       source: 'joox',
@@ -40,7 +41,8 @@ export class JooxProvider implements QobuzProvider {
 
     // GDStudio returns pic_id, not a ready-to-use artwork URL.
     // Resolve the cover separately, but cap the number of lookups to respect its rate limit.
-    await Promise.all(tracks.map(async (track, index) => {
+    const abandon = new AbortController();
+    const artwork = Promise.all(tracks.map(async (track, index) => {
       const row = rows.find(item => stringValue(item.id) === track.upstreamId.slice(5));
       const picId = row && stringValue(row.pic_id);
       if (!picId || index >= 10) return;
@@ -50,13 +52,19 @@ export class JooxProvider implements QobuzProvider {
           source: 'joox',
           id: picId,
           size: '500',
-        });
+        }, abandon.signal);
         const artworkURL = isRecord(image) ? stringValue(image.url) : undefined;
-        if (artworkURL && isSafeImageUrl(artworkURL)) track.artworkURL = artworkURL;
+        if (artworkURL && isSafeImageUrl(artworkURL) && !abandon.signal.aborted) track.artworkURL = artworkURL;
       } catch {
         // Missing artwork must not prevent search results from being returned.
       }
     }));
+    // Covers are decoration. The combined search passes the moment the other
+    // catalogs are done, and playback must not wait for pictures beyond that.
+    if (artworkUntil) {
+      await Promise.race([artwork, Promise.all([artworkUntil, new Promise(resolve => setTimeout(resolve, ARTWORK_GRACE_MS))])]);
+      abandon.abort();
+    } else await artwork;
 
     return rankTracks(tracks, query);
   }
@@ -122,7 +130,7 @@ export class JooxProvider implements QobuzProvider {
     return null;
   }
 
-  private async request(params: Record<string, string>): Promise<unknown> {
+  private async request(params: Record<string, string>, abandoned?: AbortSignal): Promise<unknown> {
     const url = new URL(API_URL);
     for (const [key, value] of Object.entries(params)) url.searchParams.set(key, value);
     const response = await fetch(url, {
@@ -133,7 +141,7 @@ export class JooxProvider implements QobuzProvider {
         referer: SITE_URL,
         'x-requested-with': 'XMLHttpRequest',
       },
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: abandoned ? AbortSignal.any([abandoned, AbortSignal.timeout(TIMEOUT_MS)]) : AbortSignal.timeout(TIMEOUT_MS),
     });
     if (!response.ok) throw new Error('JOOX_API_HTTP_' + response.status);
     try {

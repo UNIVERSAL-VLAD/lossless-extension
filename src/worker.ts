@@ -2,6 +2,9 @@ import { createHmac } from "node:crypto";
 import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
+import { runInRequest, type ExecutionContextLike } from "./request-context.js";
+import { readShared, writeShared } from "./shared-cache.js";
+import { SingleFlight } from "./single-flight.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { withRequestedMetadata } from "./requested-metadata.js";
@@ -15,10 +18,12 @@ import { KugouProvider } from "./providers/kugou.js";
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality, PublicTrack } from "./types.js";
 
 export interface Env extends Environment {}
+type VersionMetadata = { id?: string };
 
 // Players keep requesting ranges for as long as the song plays or stays paused.
 const AUDIO_TICKET_TTL_MS = 2 * 60 * 60_000;
 const MAX_ROOT_RESULTS = 10;
+const SHARED_SEARCH_TTL_MS = 60 * 60_000;
 
 function createAudioTicket(url: string, format: string, trackId: string, secret: string): string {
   const payload = Buffer.from(JSON.stringify({ url, format, trackId, expiresAt: Date.now() + AUDIO_TICKET_TTL_MS })).toString("base64url");
@@ -155,6 +160,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       ] }],
     }, 200, { "Cache-Control": "public, max-age=3600, s-maxage=86400" }));
     const searchCache = new TtlCache<PublicTrack[]>(config.cacheTtlMs);
+    const searches = new SingleFlight<PublicTrack[]>();
+    const playbacks = new SingleFlight<{ stream: QobuzStream; upstreamId: string } | null>();
     get(new RegExp("^" + prefix + "/manifest\\.json$"), async () => json({
       ...manifest,
       resources: ["search", "stream"],
@@ -172,7 +179,13 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
       const cached = searchCache.get(key);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "no-store" });
-      try {
+      const sharedKey = "search\u0000" + prefix + "\u0000" + key;
+      const findTracks = async (): Promise<PublicTrack[]> => {
+        const shared = await readShared<PublicTrack[]>(sharedKey);
+        if (shared?.length) {
+          searchCache.set(key, shared);
+          return shared;
+        }
         // Keep catalog search independent from playback resolution. A
         // temporary resolver outage must not remove a valid catalog result;
         // /stream reports playback availability when Echo actually requests it.
@@ -206,8 +219,17 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const tracks = relevant.flatMap(track => {
           try { return [normalizeTrack(track)]; } catch { return []; }
         });
-        if (tracks.length) searchCache.set(key, tracks);
-        return json({ tracks }, 200, { "Cache-Control": "no-store" });
+        if (tracks.length) {
+          searchCache.set(key, tracks);
+          // A list without Muzo or without any alternative may come from an
+          // outage, so it is retried as soon as it was before.
+          const complete = tracks.some(track => track.provider === "Muzo") && tracks.some(track => track.provider !== "Muzo");
+          writeShared(sharedKey, tracks, provider instanceof PrimaryFallbackProvider && complete ? SHARED_SEARCH_TTL_MS : config.cacheTtlMs);
+        }
+        return tracks;
+      };
+      try {
+        return json({ tracks: await searches.run(key, findTracks) }, 200, { "Cache-Control": "no-store" });
       } catch (error) {
         const stale = searchCache.getStale(key);
         if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "no-store" });
@@ -243,7 +265,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       if (provider instanceof PrimaryFallbackProvider) {
         // Play the selected row's own source first. Its fallbacks are limited to
         // the same recording on another provider (see sameRecording).
-        const resolved = await provider.getStreamWithFallback(upstreamId, quality, atmos);
+        const resolved = await playbacks.run([upstreamId, quality, atmos].join("\u0000"),
+          () => provider.getStreamWithFallback(upstreamId, quality, atmos));
         if (!resolved) throw notFound("selected search result is not playable");
         stream = resolved.stream;
         playbackUpstreamId = resolved.upstreamId;
@@ -540,44 +563,49 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
 }
 
 export default {
-  async fetch(request: Request, env: Env): Promise<Response> {
-    if (request.method !== "GET" && request.method !== "HEAD")
-      return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD" });
-    try {
-      const config = loadConfig(env);
-      const url = new URL(request.url);
-      const key = JSON.stringify(config);
-      if (cachedRoutes?.key !== key) cachedRoutes = { key, routes: createRoutes(config) };
-      for (const route of cachedRoutes.routes) {
-        const match = route.pattern.exec(url.pathname);
-        if (match) {
-          const response = await route.handler(url.searchParams, match.slice(1), request);
-          return request.method === "HEAD" ? new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers }) : response;
-        }
-      }
-      const requestId = crypto.randomUUID();
-      console.error(JSON.stringify({
-        level: "error", requestId, code: "ROUTE_NOT_FOUND",
-        method: request.method, path: url.pathname,
-      }));
-      return json({
-        error: "No Worker route matches this request",
-        code: "ROUTE_NOT_FOUND",
-        requestId,
-        details: { method: request.method, path: url.pathname },
-      }, 404, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
-    } catch (error) {
-      if (error instanceof AppError) {
-        const requestId = crypto.randomUUID();
-        console.error(JSON.stringify({ level: "error", requestId, code: error.code, status: error.statusCode, message: error.message, details: error.details }));
-        return json({ error: error.message, code: error.code, requestId, ...(error.details ? { details: error.details } : {}) },
-          error.statusCode, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
-      }
-      const candidate = error as { statusCode?: unknown; status?: unknown };
-      const status = typeof candidate?.statusCode === "number" ? candidate.statusCode :
-        typeof candidate?.status === "number" ? candidate.status : 500;
-      console.error(JSON.stringify({ level: "error", msg: error instanceof Error ? error.message : String(error) }));
-      return json({ error: status >= 500 ? "upstream service unavailable" : "request failed" }, status);
-    }
+  async fetch(request: Request, env: Env, execution?: ExecutionContextLike): Promise<Response> {
+    const version = (env.CF_VERSION_METADATA as VersionMetadata | undefined)?.id ?? "local";
+    return runInRequest({ origin: new URL(request.url).origin, version, execution }, () => handleRequest(request, env));
   },
 };
+
+async function handleRequest(request: Request, env: Env): Promise<Response> {
+  if (request.method !== "GET" && request.method !== "HEAD")
+    return json({ error: "method not allowed" }, 405, { Allow: "GET, HEAD" });
+  try {
+    const config = loadConfig(env);
+    const url = new URL(request.url);
+    const key = JSON.stringify(config);
+    if (cachedRoutes?.key !== key) cachedRoutes = { key, routes: createRoutes(config) };
+    for (const route of cachedRoutes.routes) {
+      const match = route.pattern.exec(url.pathname);
+      if (match) {
+        const response = await route.handler(url.searchParams, match.slice(1), request);
+        return request.method === "HEAD" ? new Response(null, { status: response.status, statusText: response.statusText, headers: response.headers }) : response;
+      }
+    }
+    const requestId = crypto.randomUUID();
+    console.error(JSON.stringify({
+      level: "error", requestId, code: "ROUTE_NOT_FOUND",
+      method: request.method, path: url.pathname,
+    }));
+    return json({
+      error: "No Worker route matches this request",
+      code: "ROUTE_NOT_FOUND",
+      requestId,
+      details: { method: request.method, path: url.pathname },
+    }, 404, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
+  } catch (error) {
+    if (error instanceof AppError) {
+      const requestId = crypto.randomUUID();
+      console.error(JSON.stringify({ level: "error", requestId, code: error.code, status: error.statusCode, message: error.message, details: error.details }));
+      return json({ error: error.message, code: error.code, requestId, ...(error.details ? { details: error.details } : {}) },
+        error.statusCode, { "X-Request-ID": requestId, "Cache-Control": "no-store" });
+    }
+    const candidate = error as { statusCode?: unknown; status?: unknown };
+    const status = typeof candidate?.statusCode === "number" ? candidate.statusCode :
+      typeof candidate?.status === "number" ? candidate.status : 500;
+    console.error(JSON.stringify({ level: "error", msg: error instanceof Error ? error.message : String(error) }));
+    return json({ error: status >= 500 ? "upstream service unavailable" : "request failed" }, status);
+  }
+}
