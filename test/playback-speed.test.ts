@@ -241,3 +241,46 @@ test("native-script and uncertain queries still wait for every catalog", async (
     });
   }
 });
+
+test("a range outside the file reaches Echo as 416, which it recovers from", async () => {
+  const id = normalizeTrack({ upstreamId: "primary1_" + Buffer.from(JSON.stringify(item("netease", "5"))).toString("base64url"), title: "x" }).id;
+  await withFetch((url, init) => {
+    if (url.hostname === "api.qijieya.cn") return new Response(null, { status: 302, headers: { Location: "https://m1.music.126.net/a.flac" } });
+    return new Headers(init?.headers).get("Range") === "bytes=36890305-38191556"
+      ? new Response(null, { status: 416, headers: { "Content-Range": "bytes */1000" } }) : new Response(FLAC, { status: 206 });
+  }, async () => {
+    const { url } = await (await worker.fetch(request("/stream/" + id), {})).json() as { url: string };
+    const audio = await worker.fetch(new Request(url, { headers: { Range: "bytes=36890305-38191556" } }), {});
+    assert.equal(audio.status, 416);
+    assert.equal(audio.headers.get("Content-Range"), "bytes */1000");
+  });
+});
+
+test("a Japanese title is searched without its translation while Muzo is still busy", async () => {
+  const started: Array<[string, number]> = [];
+  const begin = Date.now();
+  await withFetch(async url => {
+    if (url.pathname.endsWith("/ytm/search")) { await wait(1200); return Response.json({ sections: [] }); }
+    if (url.hostname !== "search.kuwo.cn") return emptyCatalogs(url);
+    const query = url.searchParams.get("all")!;
+    started.push([query, Date.now() - begin]);
+    return Response.json({ abslist: query === "寂句" ? [{ MUSICRID: "MUSIC_1", SONGNAME: "寂句", ARTIST: "読谷あかね", DURATION: "200", FORMATS: "FLAC" }] : [] });
+  }, async () => {
+    const { tracks } = await (await worker.fetch(request("/search?q=" + encodeURIComponent("寂句 - JACK-UP Yomitan Akane"), "Mozilla/5.0"), { MUZO_API_KEY: "bare" })).json() as { tracks: any[] };
+    assert.deepEqual(tracks.map(track => track.artist), ["Yomitan Akane"]);
+    assert.ok(started.length === 2 && started[1]![1] < 900, JSON.stringify(started));
+  });
+});
+
+test("one catalog with the right song is enough once Muzo used up its time", async () => {
+  await withFetch(async url => {
+    if (url.pathname.endsWith("/ytm/search")) { await wait(4500); return Response.json({ sections: [] }); }
+    if (url.hostname !== "search.kuwo.cn") return emptyCatalogs(url);
+    return Response.json({ abslist: [{ MUSICRID: "MUSIC_7", SONGNAME: "Late Song", ARTIST: "Late Artist", DURATION: "200", FORMATS: "FLAC" }] });
+  }, async () => {
+    const began = Date.now();
+    const { tracks } = await (await worker.fetch(request("/search?q=Late%20Song%20Late%20Artist", "Mozilla/5.0"), { MUZO_API_KEY: "late" })).json() as { tracks: any[] };
+    assert.equal(tracks[0]?.title, "Late Song");
+    assert.ok(Date.now() - began < 3500, String(Date.now() - began));
+  });
+});

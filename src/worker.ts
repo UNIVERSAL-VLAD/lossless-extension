@@ -6,7 +6,7 @@ import { runInRequest, type ExecutionContextLike } from "./request-context.js";
 import { readShared, writeShared } from "./shared-cache.js";
 import { SingleFlight } from "./single-flight.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { filterRelevantSearchResults, hasCompleteMatch, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { filterRelevantSearchResults, hasCompleteMatch, hasLikelyMatch, hasNativeScript, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
@@ -221,16 +221,28 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const found: QobuzTrack[] = [];
         let failure: unknown;
         let answered = false;
-        for (const [round, variant] of searchQueryVariants(query).slice(0, 3).entries()) {
+        const variants = searchQueryVariants(query).slice(0, 3);
+        let bareTitle: Promise<QobuzTrack[]> | undefined;
+        const onEarlyRows = (rows: QobuzTrack[]) => {
+          if (hasStrongSearchMatch(query, rows)) { prepare(publish(rows)[0]?.id); return; }
+          // Catalogs often know a Japanese song only without the translation Echo
+          // adds, so its bare title does not wait for the slowest catalog. Kuwo and
+          // Kugou are done here, which keeps the open connections within the limit.
+          if (bareTitle || !hasNativeScript(query) || !variants[1] || !(provider instanceof PrimaryFallbackProvider)) return;
+          bareTitle = provider.searchCatalogs(variants[1], quality, atmos, { useMuzo: false, onEarlyRows });
+          bareTitle.catch(() => undefined);
+        };
+        for (const [round, variant] of variants.entries()) {
           try {
-            const batch = provider instanceof PrimaryFallbackProvider
+            const batch = round === 1 && bareTitle ? await bareTitle : provider instanceof PrimaryFallbackProvider
               ? // Muzo has a small daily quota, so only the full query is sent to it.
               await provider.searchCatalogs(variant, quality, atmos, {
                 useMuzo: round === 0,
-                onEarlyRows: rows => { if (hasStrongSearchMatch(query, rows)) prepare(publish(rows)[0]?.id); },
-                // Two catalogs must agree on the song before slower ones are skipped.
-                isEnough: rows => partial = round === 0 && hasCompleteMatch(query, rows) &&
-                  provider.hasFallback(upstreamIdFromPublicId(publish(rows)[0]?.id ?? "") ?? ""),
+                onEarlyRows,
+                // Two catalogs must agree on the song before slower ones are
+                // skipped, unless Muzo has used up all the time it gets.
+                isEnough: (rows, muzoIsLate) => partial = round === 0 && (muzoIsLate ? hasLikelyMatch(query, rows) : hasCompleteMatch(query, rows) &&
+                  provider.hasFallback(upstreamIdFromPublicId(publish(rows)[0]?.id ?? "") ?? "")),
                 onAllRows: rows => remember(publish(rows)),
               })
               : await provider.search(variant, quality, atmos);
@@ -527,8 +539,21 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           if (!stream) throw notFound("track not available");
           upstreamResponse = await openStream(stream);
         }
-        if (!upstreamResponse.ok && upstreamResponse.status !== 206)
+        if (upstreamResponse.status === 416) {
+          // The player holds parts of another copy of this song. Echo recovers
+          // from a real 416 at once, but only retries a 502 until it gives up.
+          await upstreamResponse.body?.cancel();
+          const contentRange = upstreamResponse.headers.get("Content-Range");
+          return new Response(null, { status: 416, headers: {
+            "Accept-Ranges": "bytes", "Cache-Control": "private, no-store", "Access-Control-Allow-Origin": "*",
+            ...(contentRange ? { "Content-Range": contentRange } : {}),
+          } });
+        }
+        if (!upstreamResponse.ok) {
+          await upstreamResponse.body?.cancel();
+          console.warn(JSON.stringify({ level: "warn", code: "AUDIO_UPSTREAM_FAILED", status: upstreamResponse.status, host: new URL(stream.url).hostname }));
           return json({ error: "Provider audio request failed", upstreamStatus: upstreamResponse.status }, 502);
+        }
 
         const upstreamType = upstreamResponse.headers.get("Content-Type");
         const fallbackType = stream.format === "mp3" ? "audio/mpeg" :
