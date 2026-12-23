@@ -11,6 +11,8 @@ export class SingleFlight<V> {
   /** A shared run normally ends well before this; past it, do the work here. */
   constructor(private readonly maxWaitMs = 8000) {}
 
+  has(key: string): boolean { return this.running.has(key); }
+
   async run(key: string, work: () => Promise<V>): Promise<V> {
     const shared = this.running.get(key);
     if (shared) {

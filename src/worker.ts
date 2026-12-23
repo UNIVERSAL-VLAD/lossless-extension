@@ -6,7 +6,7 @@ import { runInRequest, type ExecutionContextLike } from "./request-context.js";
 import { readShared, writeShared } from "./shared-cache.js";
 import { SingleFlight } from "./single-flight.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { filterRelevantSearchResults, hasCompleteMatch, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
 import { withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
@@ -171,13 +171,21 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       ] }],
     }, 200, { "Cache-Control": "public, max-age=3600, s-maxage=86400" }));
 
-    get(new RegExp("^" + prefix + "/search$"), async (params) => {
+    get(new RegExp("^" + prefix + "/search$"), async (params, _path, request) => {
       const query = params.get("q")?.trim();
       if (!query) throw badRequest("q is required");
       const quality = parseQuality(params.get("quality") ?? undefined);
       const atmos = params.get("atmos") ?? "auto";
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
+      // Echo asks for the stream right after a search, often after a pause of
+      // seconds. Browser searches usually play nothing, so they prepare nothing.
+      const prepare = (id: string | undefined) => {
+        const upstreamId = id && upstreamIdFromPublicId(id);
+        if (upstreamId && provider instanceof PrimaryFallbackProvider && quality === "LOSSLESS" &&
+            /okhttp/i.test(request.headers.get("User-Agent") ?? "")) provider.prepare(upstreamId);
+      };
       const cached = searchCache.get(key);
+      if (cached) prepare(cached[0]?.id);
       if (cached) return json({ tracks: cached }, 200, { "Cache-Control": "no-store" });
       const sharedKey = "search\u0000" + prefix + "\u0000" + key;
       const findTracks = async (): Promise<PublicTrack[]> => {
@@ -192,6 +200,23 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // Browser and Echo both use this handler, so they always see the same
         // tracks in the same order. Variants run one at a time and stop as soon
         // as the requested title itself is found.
+        const publish = (rows: QobuzTrack[]): PublicTrack[] => {
+          let relevant = filterRelevantSearchResults(query, rows);
+          if (provider instanceof PrimaryFallbackProvider)
+            relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant)).slice(0, MAX_ROOT_RESULTS);
+          return relevant.flatMap(track => {
+            try { return [normalizeTrack(track)]; } catch { return []; }
+          });
+        };
+        const remember = (tracks: PublicTrack[]) => {
+          if (!tracks.length) return;
+          searchCache.set(key, tracks);
+          // A list without Muzo or without any alternative may come from an
+          // outage, so it is retried as soon as it was before.
+          const complete = tracks.some(track => track.provider === "Muzo") && tracks.some(track => track.provider !== "Muzo");
+          writeShared(sharedKey, tracks, provider instanceof PrimaryFallbackProvider && complete ? SHARED_SEARCH_TTL_MS : config.cacheTtlMs);
+        };
+        let partial = false;
         const seen = new Set<string>();
         const found: QobuzTrack[] = [];
         let failure: unknown;
@@ -200,7 +225,14 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           try {
             const batch = provider instanceof PrimaryFallbackProvider
               ? // Muzo has a small daily quota, so only the full query is sent to it.
-              await provider.searchCatalogs(variant, quality, atmos, round === 0)
+              await provider.searchCatalogs(variant, quality, atmos, {
+                useMuzo: round === 0,
+                onEarlyRows: rows => { if (hasStrongSearchMatch(query, rows)) prepare(publish(rows)[0]?.id); },
+                // Two catalogs must agree on the song before slower ones are skipped.
+                isEnough: rows => partial = round === 0 && hasCompleteMatch(query, rows) &&
+                  provider.hasFallback(upstreamIdFromPublicId(publish(rows)[0]?.id ?? "") ?? ""),
+                onAllRows: rows => remember(publish(rows)),
+              })
               : await provider.search(variant, quality, atmos);
             answered = true;
             for (const track of batch) {
@@ -213,23 +245,15 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           if (hasStrongSearchMatch(query, found)) break;
         }
         if (!answered) throw failure;
-        let relevant = filterRelevantSearchResults(query, found);
-        if (provider instanceof PrimaryFallbackProvider)
-          relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant)).slice(0, MAX_ROOT_RESULTS);
-        const tracks = relevant.flatMap(track => {
-          try { return [normalizeTrack(track)]; } catch { return []; }
-        });
-        if (tracks.length) {
-          searchCache.set(key, tracks);
-          // A list without Muzo or without any alternative may come from an
-          // outage, so it is retried as soon as it was before.
-          const complete = tracks.some(track => track.provider === "Muzo") && tracks.some(track => track.provider !== "Muzo");
-          writeShared(sharedKey, tracks, provider instanceof PrimaryFallbackProvider && complete ? SHARED_SEARCH_TTL_MS : config.cacheTtlMs);
-        }
+        const tracks = publish(found);
+        // The rest of a partial list is remembered once every catalog is done.
+        if (!partial) remember(tracks);
         return tracks;
       };
       try {
-        return json({ tracks: await searches.run(key, findTracks) }, 200, { "Cache-Control": "no-store" });
+        const tracks = await searches.run(key, findTracks);
+        prepare(tracks[0]?.id);
+        return json({ tracks }, 200, { "Cache-Control": "no-store" });
       } catch (error) {
         const stale = searchCache.getStale(key);
         if (stale) return json({ tracks: stale, stale: true }, 200, { "Cache-Control": "no-store" });

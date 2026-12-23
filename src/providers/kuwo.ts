@@ -68,6 +68,8 @@ export class KuwoProvider implements QobuzProvider {
         !musicRid || !/^\w[\w-]{0,127}$/.test(musicRid)) return null;
 
     // Race independent resolvers. A slow or dead mirror must not block the others.
+    const startedAt = Date.now();
+    let won = false;
     const attempts = RESOLVERS.map(async resolver => {
       const endpoint = new URL(resolver.base);
       if (resolver.kind === 'kxwa') {
@@ -93,6 +95,8 @@ export class KuwoProvider implements QobuzProvider {
         throw new Error(resolver.name + '_NOT_FLAC');
       const inspected = await inspectFlac(audio, expectedDuration);
       if (!inspected) throw new Error(resolver.name + '_INVALID_FLAC');
+      if (!won) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kuwo', resolver: resolver.name, ms: Date.now() - startedAt }));
+      won = true;
       return inspected;
     });
     try {

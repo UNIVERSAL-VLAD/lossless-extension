@@ -49,6 +49,9 @@ export class KugouProvider implements QobuzProvider {
     });
   }
 
+  /** Drop a remembered URL that the CDN no longer serves. */
+  forget(trackId: string): void { this.streamCache.delete(trackId); }
+
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kugou:')) return null;
     const cached = this.streamCache.get(trackId);
@@ -68,6 +71,8 @@ export class KugouProvider implements QobuzProvider {
 
     const resolveForHash = async (resourceHash: string): Promise<QobuzStream> => {
       const attempts: Promise<QobuzStream>[] = [];
+      const startedAt = Date.now();
+      let won = false;
       const run = (name: string, resolve: () => Promise<unknown>) => attempts.push((async () => {
         const found = await resolve();
         const audio = safeKugouUrl(found);
@@ -75,6 +80,8 @@ export class KugouProvider implements QobuzProvider {
           throw new Error(name + '_NO_FLAC_URL');
         const inspected = await inspectFlac(audio, expectedDuration);
         if (!inspected) throw new Error(name + '_INVALID_FLAC');
+        if (!won) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kugou', resolver: name, ms: Date.now() - startedAt }));
+        won = true;
         return {
           url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
           quality: 'LOSSLESS', manifest: 'none', encrypted: false,
