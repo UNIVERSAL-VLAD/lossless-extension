@@ -4,7 +4,7 @@ import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { filterRelevantSearchResults, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
-import { artistAsRequested } from "./romanize.js";
+import { withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { MonochromeProvider } from "./providers/monochrome.js";
 import { NeteaseProvider } from "./providers/netease.js";
@@ -202,11 +202,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         if (!answered) throw failure;
         let relevant = filterRelevantSearchResults(query, found);
         if (provider instanceof PrimaryFallbackProvider)
-          relevant = provider.linkFallbacks(relevant).slice(0, MAX_ROOT_RESULTS);
-        // Keep each provider's own title: Echo compares it with its library entry
-        // and rejects a title that merely repeats the search query.
+          relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant)).slice(0, MAX_ROOT_RESULTS);
         const tracks = relevant.flatMap(track => {
-          try { return [normalizeTrack({ ...track, artist: artistAsRequested(query, track.artist) })]; } catch { return []; }
+          try { return [normalizeTrack(track)]; } catch { return []; }
         });
         if (tracks.length) searchCache.set(key, tracks);
         return json({ tracks }, 200, { "Cache-Control": "no-store" });

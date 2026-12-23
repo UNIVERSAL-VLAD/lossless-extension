@@ -72,6 +72,11 @@ const NATIVE_WORD = /[\p{L}\p{N}\p{M}・]*[\p{Script=Han}\p{Script=Hiragana}\p{S
 const CREDIT = /[(（\[【]\s*(?:feat|ft|featuring|with|w\/|cu)(?:\.|\s)[^)）\]】]*[)）\]】]/giu;
 const VERSION = /\b(?:remix|mix|live|cover|covered|karaoke|instrumental|inst|off vocal|acoustic|piano|orchestral|nightcore|slowed|sped up|speed up|reverb|tribute|edit|demo|remaster(?:ed)?|ver|version)\b|リミックス|カラオケ|カバー|歌ってみた|弾いてみた|ライブ|ピアノ|伴奏|翻唱|现场|現場/iu;
 
+/** Remixes, covers, live and similar versions, judged by the title alone. */
+export function isAlternateVersion(title: string): boolean {
+  return VERSION.test(title.normalize("NFKC"));
+}
+
 function words(value: string): string[] {
   return (value.normalize("NFKC").replace(/['’‘`]/gu, "").match(/[\p{L}\p{N}\p{M}]+/gu) ?? [])
     .map(normalizeTrackText).filter(Boolean);
