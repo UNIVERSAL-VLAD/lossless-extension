@@ -179,6 +179,17 @@ export function hasStrongSearchMatch(query: string, tracks: Array<{ title: strin
 }
 
 /**
+ * Whether the best track is certainly the requested song: every word of the
+ * query is its title or artist. Native-script queries never qualify, because
+ * confirming their names takes the rows of every catalog.
+ */
+export function hasCompleteMatch(query: string, tracks: Array<{ title: string; artist?: string }>): boolean {
+  if (NATIVE_CHAR.test(query.normalize("NFKC"))) return false;
+  const best = rankSearchResults(query, tracks)[0];
+  return !!best && best.rank === 5 && best.artistMatches && best.coverage === 1 && !best.otherVersion;
+}
+
+/**
  * Queries to try in order. Echo sends "<title> <artist>", often with a
  * translated title or a romanized artist that no catalog knows.
  */

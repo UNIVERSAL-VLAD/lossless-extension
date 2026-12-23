@@ -37,15 +37,21 @@ test("a silent source is overtaken by the same recording from the next one", asy
 });
 
 test("a slow selected source still wins when it answers first", async () => {
-  const result = await play({ muzo: { after: 1700, ok: true }, kuwo: { after: 1000, ok: true } });
+  const result = await play({ muzo: { after: 800, ok: true }, kuwo: { after: 1000, ok: true } });
   assert.deepEqual([result.source, result.calls], ["muzo", ["muzo", "kuwo"]]);
 });
 
-test("Muzo is never asked as a precaution, only after the earlier sources failed", async () => {
-  const slow = await play({ kuwo: { after: 1800, ok: true }, muzo: { after: 0, ok: true } });
-  assert.deepEqual([slow.source, slow.calls], ["kuwo", ["kuwo"]]);
-  const failed = await play({ kuwo: { after: 1800, ok: false }, muzo: { after: 0, ok: true } });
-  assert.deepEqual([failed.source, failed.calls], ["muzo", ["kuwo", "muzo"]]);
+test("Muzo plays whenever it has the recording, even if Echo chose another copy", async () => {
+  const result = await play({ kuwo: { after: 0, ok: true }, muzo: { after: 100, ok: true } });
+  assert.deepEqual([result.source, result.calls], ["muzo", ["muzo"]]);
+});
+
+test("a ready copy waits for Muzo, and steps in at once when Muzo fails", async () => {
+  const preferred = await play({ muzo: { after: 1500, ok: true }, kuwo: { after: 0, ok: true } });
+  assert.deepEqual([preferred.source, preferred.calls], ["muzo", ["muzo", "kuwo"]]);
+  const failed = await play({ muzo: { after: 1000, ok: false }, kuwo: { after: 0, ok: true } });
+  assert.equal(failed.source, "kuwo");
+  assert.ok(failed.ms < 1500, String(failed.ms));
 });
 
 test("low quality requests keep strict source order, and total failure ends", async () => {
@@ -146,4 +152,92 @@ test("another Worker instance reuses results, but probes a stored link and renew
       assert.equal(lookups, 2);
     });
   } finally { delete (globalThis as any).caches; }
+});
+
+const flacHeader = (() => {
+  const bytes = new Uint8Array(42);
+  bytes.set([0x66, 0x4c, 0x61, 0x43]);
+  const info = (44100n << 44n) | (1n << 41n) | (15n << 36n) | (44100n * 200n);
+  for (let i = 0; i < 8; i++) bytes[18 + i] = Number((info >> BigInt(56 - i * 8)) & 255n);
+  return bytes;
+})();
+/** Muzo, Kuwo and Kugou all have the song; `counts` records the calls that matter. */
+function songEverywhere(title: string, artist: string, muzoSearchMs = 0) {
+  const counts = { muzoSearch: 0, muzoLookup: 0, kuwoResolve: 0 };
+  let kuwoDead = "";
+  const handler: Handler = async url => {
+    if (url.pathname.endsWith("/ytm/search")) {
+      counts.muzoSearch++;
+      await wait(muzoSearchMs);
+      return Response.json({ sections: [{ items: [{ type: "song", videoId: "abcdefghijk", title, artists: [{ name: artist }], durationSeconds: 200 }] }] });
+    }
+    if (url.pathname.endsWith("/stream/lossless")) { counts.muzoLookup++; return new Response("", { status: 404 }); }
+    if (url.hostname === "search.kuwo.cn")
+      return Response.json({ abslist: [{ MUSICRID: "MUSIC_1", SONGNAME: title, ARTIST: artist, DURATION: "200", FORMATS: "FLAC" }] });
+    if (url.hostname === "mobiles.kugou.com") return Response.json({ status: 1, data: { info: [
+      { hash: "a".repeat(32), sqhash: "b".repeat(32), songname: title, singername: artist, duration: 200, sqfilesize: 1 }] } });
+    if (url.hostname === "yy.kxwa.top" && url.searchParams.get("source") === "kw")
+      return Response.json({ url: `https://a.kuwo.cn/${++counts.kuwoResolve}.flac` });
+    if (url.hostname === "a.kuwo.cn") return url.pathname === kuwoDead ? new Response("gone", { status: 403 })
+      : new Response(flacHeader, { status: 206, headers: { "Content-Range": "bytes 0-41/30000000" } });
+    try { return emptyCatalogs(url); } catch { return new Response("", { status: 404 }); }
+  };
+  return { counts, handler, killKuwo: (path: string) => { kuwoDead = path; } };
+}
+const request = (path: string, agent = "okhttp/5.5.1") => new Request(new URL(path, "https://x.example"), { headers: { "User-Agent": agent } });
+
+test("Echo's search prepares a reserve without a Muzo credit, which plays when Muzo has no FLAC", async () => {
+  const song = songEverywhere("Halo", "Beyoncé");
+  const env = { MUZO_API_KEY: "prepared" };
+  await withFetch(song.handler, async () => {
+    const { tracks } = await (await worker.fetch(request("/search?q=Halo%20Beyonce"), env)).json() as { tracks: any[] };
+    assert.equal(tracks[0].provider, "Muzo");
+    await wait(50);
+    assert.deepEqual(song.counts, { muzoSearch: 1, muzoLookup: 0, kuwoResolve: 1 });
+    const played = await (await worker.fetch(request("/stream/" + tracks[0].id), env)).json() as any;
+    assert.equal(played.format, "flac");
+    assert.deepEqual(song.counts, { muzoSearch: 1, muzoLookup: 1, kuwoResolve: 1 });
+    song.killKuwo("/1.flac");
+    const audio = await worker.fetch(request(played.url), env);
+    assert.equal(audio.status, 206);
+    assert.equal(song.counts.kuwoResolve, 2, "the dead link must not be served from memory again");
+  });
+});
+
+test("a browser search prepares nothing", async () => {
+  const song = songEverywhere("Halo", "Beyoncé");
+  await withFetch(song.handler, async () => {
+    await worker.fetch(request("/search?q=Halo%20Beyonce", "Mozilla/5.0"), { MUZO_API_KEY: "browser" });
+    await wait(50);
+    assert.equal(song.counts.kuwoResolve, 0);
+  });
+});
+
+test("a certain match waits a while for Muzo, but not for a stuck Muzo search", async () => {
+  const quick = songEverywhere("Halo", "Beyoncé", 1800);
+  await withFetch(quick.handler, async () => {
+    const { tracks } = await (await worker.fetch(request("/search?q=Halo%20Beyonce"), { MUZO_API_KEY: "patience-1" })).json() as { tracks: any[] };
+    assert.equal(tracks[0].provider, "Muzo");
+  });
+  const song = songEverywhere("Halo", "Beyoncé", 3800);
+  const env = { MUZO_API_KEY: "patience-2" };
+  await withFetch(song.handler, async () => {
+    const search = async () => ((await (await worker.fetch(request("/search?q=Halo%20Beyonce"), env)).json()) as any).tracks.map((track: any) => track.provider);
+    const started = Date.now();
+    assert.deepEqual(await search(), ["Kuwo", "Kugou"]);
+    assert.ok(Date.now() - started < 3400);
+    await wait(4000 - (Date.now() - started));
+    assert.deepEqual(await search(), ["Muzo", "Kuwo", "Kugou"]);
+    assert.equal(song.counts.muzoSearch, 1);
+  });
+});
+
+test("native-script and uncertain queries still wait for every catalog", async () => {
+  for (const [query, title, artist] of [["寂句 読谷あかね", "寂句", "読谷あかね"], ["Halo Someone", "Halo", "Beyoncé"]]) {
+    const song = songEverywhere(title!, artist!, 1500);
+    await withFetch(song.handler, async () => {
+      const { tracks } = await (await worker.fetch(request("/search?q=" + encodeURIComponent(query!)), { MUZO_API_KEY: "wait " + query })).json() as { tracks: any[] };
+      assert.equal(tracks[0].provider, "Muzo", query);
+    });
+  }
 });

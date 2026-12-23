@@ -1,7 +1,10 @@
 import type { Config } from '../config.js';
 import { coreTitle, normalizeTrackText } from '../normalize.js';
 import { isRomanizationOf, isSynthVoice, splitArtists } from '../romanize.js';
+import { TtlCache } from '../cache.js';
 import { keepAlive } from '../request-context.js';
+import { readShared, writeShared } from '../shared-cache.js';
+import { SingleFlight } from '../single-flight.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
@@ -10,9 +13,28 @@ import { MuzoProvider } from './muzo.js';
 import { KuwoProvider } from './kuwo.js';
 import { KugouProvider } from './kugou.js';
 
-// Echo gives up after ten seconds. When the selected source is still silent
-// after this long, the same recording is also requested from the next one.
-const HEDGE_DELAY_MS = 1500;
+// When the selected source is still silent after this long, the same recording
+// is also requested from the next one.
+const HEDGE_DELAY_MS = 500;
+// How long a certain match waits for slower catalogs that could only add rows.
+const SEARCH_PATIENCE_MS = 1200;
+// Muzo is the preferred source, so both a search and a playback give it this
+// long before they settle for the same recording from another source.
+const MUZO_PATIENCE_MS = 2500;
+// Resolved CDN links are short-lived; /audio renews one that expires sooner.
+const READY_STREAM_TTL_MS = 8 * 60_000;
+const ALL_SOURCES = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
+type Source = typeof ALL_SOURCES[number];
+
+export interface CatalogSearchOptions {
+  useMuzo?: boolean;
+  /** Called with the rows found so far while slower catalogs are still searching. */
+  onEarlyRows?: (tracks: QobuzTrack[]) => void;
+  /** Lets the search return without the slower catalogs. */
+  isEnough?: (tracks: QobuzTrack[]) => boolean;
+  /** Called with every row after such an early return. */
+  onAllRows?: (tracks: QobuzTrack[]) => void;
+}
 
 export type TrackPayload = {
   source: 'muzo' | 'kuwo' | 'kugou' | 'netease' | 'joox';
@@ -34,6 +56,8 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   private readonly muzo: MuzoProvider;
   private readonly kuwo: KuwoProvider;
   private readonly kugou: KugouProvider;
+  private readonly readyStreams = new TtlCache<QobuzStream>(READY_STREAM_TTL_MS);
+  private readonly resolving = new SingleFlight<QobuzStream | null>();
 
   constructor(config: Config) {
     super(config);
@@ -49,25 +73,48 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 
   /** Every provider's rows in a fixed provider order, without fallback links. */
-  async searchCatalogs(query: string, quality: Quality, atmos: string, useMuzo = true): Promise<QobuzTrack[]> {
-    const sources = useMuzo ? ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const : ['kuwo', 'kugou', 'netease', 'joox'] as const;
+  async searchCatalogs(query: string, quality: Quality, atmos: string, options: CatalogSearchOptions = {}): Promise<QobuzTrack[]> {
+    const { useMuzo = true, onEarlyRows, isEnough, onAllRows } = options;
+    const sources = ALL_SOURCES.filter(source => useMuzo || source !== 'muzo');
     const startedAt = Date.now();
     const timings: Record<string, number> = {};
-    const timed = async (source: TrackPayload['source'], search: () => Promise<QobuzTrack[]>) => {
-      try { return await search(); } finally { timings[source] = Date.now() - startedAt; }
+    const rows = new Map<Source, QobuzTrack[]>();
+    const failures = new Map<Source, unknown>();
+    const run = async (source: Source, search: () => Promise<QobuzTrack[]>) => {
+      try { rows.set(source, (await search()).map(track => this.wrapTrack(track, source, []))); }
+      catch (error) { failures.set(source, error); }
+      finally { timings[source] = Date.now() - startedAt; }
     };
-    const others = sources.filter(source => source !== 'joox').map(source => timed(source, () => this[source].search(query, quality, atmos)));
-    const joox = timed('joox', () => this.joox.search(query, quality, atmos, Promise.allSettled(others)));
-    const results = await Promise.allSettled([...others, joox]);
-    console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings }));
-    // A quota or outage at one provider is otherwise invisible in the logs.
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
-        provider: sources[index], message: result.reason instanceof Error ? result.reason.message : String(result.reason) }));
+    const collected = () => sources.flatMap(source => rows.get(source) ?? []);
+
+    const searches = new Map<Source, Promise<void>>();
+    for (const source of sources) if (source !== 'joox') searches.set(source, run(source, () => this[source].search(query, quality, atmos)));
+    const others = Promise.all(searches.values());
+    searches.set('joox', run('joox', () => this.joox.search(query, quality, atmos, others)));
+    const all = Promise.all(searches.values()).then(() => {
+      console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings,
+        rows: Object.fromEntries([...rows].map(([source, found]) => [source, found.length])) }));
+      // A quota or outage at one provider is otherwise invisible in the logs.
+      for (const [provider, reason] of failures) console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
+        provider, message: reason instanceof Error ? reason.message : String(reason) }));
     });
-    if (results.every(result => result.status === 'rejected')) throw new Error('ALL_PROVIDERS_FAILED');
-    return results.flatMap((result, index) => result.status === 'fulfilled'
-      ? result.value.map(track => this.wrapTrack(track, sources[index]!, [])) : []);
+
+    // Kuwo and Kugou answer first and usually carry the song, so playback can be
+    // prepared, and sometimes the answer sent, before the slowest catalog is done.
+    const early = Promise.all([searches.get('kuwo'), searches.get('kugou')]).then(async () => {
+      if (rows.size + failures.size < sources.length) onEarlyRows?.(collected());
+      if (!isEnough) return false;
+      const until = (ms: number) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms - (Date.now() - startedAt))));
+      await Promise.all([until(SEARCH_PATIENCE_MS), Promise.race([searches.get('muzo'), until(MUZO_PATIENCE_MS)])]);
+      return rows.size + failures.size < sources.length && isEnough(collected());
+    }).catch(() => false);
+    const finished = await Promise.race([all.then(() => true), early.then(enough => enough ? false : all.then(() => true))]);
+    if (!finished) {
+      keepAlive(all.then(() => onAllRows?.(collected())));
+      return collected();
+    }
+    if (failures.size === sources.length) throw new Error('ALL_PROVIDERS_FAILED');
+    return collected();
   }
 
   /**
@@ -105,7 +152,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
     try {
-      const stream = await this.providerStream(payload, quality, atmos);
+      const stream = await this.providerStream(payload, quality, atmos, true);
       if (!stream) return null;
       // Keep the original signed public-result identity all the way to /audio.
       return { stream, upstreamId: trackId };
@@ -118,16 +165,35 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
     const candidates = [payload, ...(payload.fallbacks ?? [])];
+    // Fallbacks are the same recording, so Muzo goes first wherever it has it.
+    if (quality === 'LOSSLESS') candidates.sort((a, b) => Number(b.source === 'muzo') - Number(a.source === 'muzo'));
+    return this.firstStream(candidates, quality, atmos);
+  }
+
+  /**
+   * Resolve a result Echo is about to ask for. Muzo is left out because every
+   * lookup there costs a credit, and Echo does not play everything it finds.
+   */
+  prepare(trackId: string): void {
+    const payload = this.decodeTrack(trackId);
+    const candidates = payload ? freeCandidates(payload) : [];
+    if (candidates.length) keepAlive(this.firstStream(candidates, 'LOSSLESS', 'auto', true));
+  }
+
+  private firstStream(candidates: Array<Omit<TrackPayload, 'fallbacks'>>, quality: Quality, atmos: string, prepared = false): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const startedAt = Date.now();
     const attempts: Array<{ source: string; ms: number; ok: boolean }> = [];
-    let next = 0, running = 0, finished = false;
+    let next = 0, running = 0, finished = false, muzoRunning = false;
+    let held: { stream: QobuzStream; upstreamId: string } | undefined;
     let hedge: ReturnType<typeof setTimeout> | undefined;
+    let patience: ReturnType<typeof setTimeout> | undefined;
 
     return new Promise(resolve => {
       const finish = (result: { stream: QobuzStream; upstreamId: string } | null) => {
         finished = true;
         clearTimeout(hedge);
-        console.log(JSON.stringify({ level: 'info', code: 'STREAM_TIMING', ms: Date.now() - startedAt, attempts }));
+        clearTimeout(patience);
+        console.log(JSON.stringify({ level: 'info', code: 'STREAM_TIMING', prepared, ms: Date.now() - startedAt, attempts }));
         resolve(result);
       };
       const startNext = () => {
@@ -138,26 +204,61 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         if (running && candidate.source === 'muzo') return;
         next++;
         running++;
+        if (candidate.source === 'muzo') muzoRunning = true;
         const began = Date.now();
         const attempt = (async () => this.providerStream(candidate, quality, atmos))().catch(() => null).then(stream => {
           // A null is a source-specific 404, timeout, or malformed response.
           running--;
+          if (candidate.source === 'muzo') muzoRunning = false;
           if (finished) return;
           attempts.push({ source: candidate.source, ms: Date.now() - began, ok: !!stream });
-          if (stream) finish({ stream, upstreamId: this.encodePayload(candidate) });
+          const found = stream ? { stream, upstreamId: this.encodePayload(candidate) } : undefined;
+          const remaining = MUZO_PATIENCE_MS - (Date.now() - startedAt);
+          if (found && muzoRunning && quality === 'LOSSLESS' && remaining > 0) {
+            // Ready to step in the moment Muzo fails or takes too long.
+            held = found;
+            patience = setTimeout(() => finish(found), remaining);
+          } else if (found ?? held) finish((found ?? held)!);
           else startNext();
         });
         // Keep a paid Muzo lookup even if another source answers first.
         if (candidate.source === 'muzo') keepAlive(attempt);
         // Lower qualities may legitimately differ per source, so only identical
         // lossless recordings compete, and two at a time to keep connections free.
-        if (quality === 'LOSSLESS' && running < 2) hedge = setTimeout(startNext, HEDGE_DELAY_MS);
+        const following = candidates[next];
+        if (quality === 'LOSSLESS' && running < 2 && following)
+          hedge = setTimeout(startNext, this.resolving.has(streamKey(following)) ? 0 : HEDGE_DELAY_MS);
       };
       startNext();
     });
   }
 
-  private providerStream(payload: Omit<TrackPayload, 'fallbacks'>, quality: Quality, atmos: string): Promise<QobuzStream | null> {
+  private async readyStream(payload: Omit<TrackPayload, 'fallbacks'>): Promise<QobuzStream | undefined> {
+    const key = streamKey(payload);
+    const known = this.readyStreams.get(key);
+    if (known) return known;
+    const shared = await readShared<{ stream: QobuzStream; expiresAt: number }>(key);
+    return shared && shared.expiresAt > Date.now() ? shared.stream : undefined;
+  }
+
+  /** Lossless streams outside Muzo are shared between preparing and playing. */
+  private async providerStream(payload: Omit<TrackPayload, 'fallbacks'>, quality: Quality, atmos: string, renew = false): Promise<QobuzStream | null> {
+    if (payload.source === 'muzo' || quality !== 'LOSSLESS') return this.resolveStream(payload, quality, atmos);
+    const key = streamKey(payload);
+    if (renew && payload.source === 'kugou') this.kugou.forget(payload.id);
+    return this.resolving.run(renew ? key + ':renew' : key, async () => {
+      const ready = renew ? undefined : await this.readyStream(payload);
+      if (ready) return ready;
+      const stream = await this.resolveStream(payload, quality, atmos);
+      if (stream) {
+        this.readyStreams.set(key, stream);
+        writeShared(key, { stream, expiresAt: Date.now() + READY_STREAM_TTL_MS }, READY_STREAM_TTL_MS);
+      }
+      return stream;
+    });
+  }
+
+  private resolveStream(payload: Omit<TrackPayload, 'fallbacks'>, quality: Quality, atmos: string): Promise<QobuzStream | null> {
     if (payload.source === 'muzo') return this.muzo.getStream(payload.id, quality, atmos);
     if (payload.source === 'kuwo') return this.kuwo.getStream(payload.id, quality, atmos);
     if (payload.source === 'kugou') return this.kugou.getStream(payload.id, quality, atmos);
@@ -165,6 +266,10 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
     return this.joox.getStream(payload.id, quality, atmos);
   }
 
+
+  hasFallback(trackId: string): boolean {
+    return !!this.decodeTrack(trackId)?.fallbacks?.length;
+  }
 
   isMuzoTrack(trackId: string): boolean {
     return this.decodeTrack(trackId)?.source === 'muzo';
@@ -214,6 +319,14 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   }
 }
 
+
+const streamKey = (payload: Omit<TrackPayload, 'fallbacks'>) => 'stream:' + payload.source + ':' + payload.id;
+
+/** The result itself and its same-recording fallbacks, as far as they cost no credits. */
+function freeCandidates(payload: TrackPayload): Array<Omit<TrackPayload, 'fallbacks'>> {
+  const { fallbacks = [], ...own } = payload;
+  return [own, ...fallbacks].filter(candidate => candidate.source !== 'muzo').slice(0, 2);
+}
 
 function isValidPayload(value: any): value is Omit<TrackPayload, 'fallbacks'> {
   return value && ['muzo', 'kuwo', 'kugou', 'netease', 'joox'].includes(value.source) &&
