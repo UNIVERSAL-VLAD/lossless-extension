@@ -184,9 +184,18 @@ export function hasStrongSearchMatch(query: string, tracks: Array<{ title: strin
  * confirming their names takes the rows of every catalog.
  */
 export function hasCompleteMatch(query: string, tracks: Array<{ title: string; artist?: string }>): boolean {
-  if (NATIVE_CHAR.test(query.normalize("NFKC"))) return false;
-  const best = rankSearchResults(query, tracks)[0];
+  const best = hasNativeScript(query) ? undefined : rankSearchResults(query, tracks)[0];
   return !!best && best.rank === 5 && best.artistMatches && best.coverage === 1 && !best.otherVersion;
+}
+
+/** The requested title by the requested artist, though the query may hold other words too. */
+export function hasLikelyMatch(query: string, tracks: Array<{ title: string; artist?: string }>): boolean {
+  const best = hasNativeScript(query) ? undefined : rankSearchResults(query, tracks)[0];
+  return !!best && best.rank >= STRONG_MATCH && best.artistMatches && !best.otherVersion;
+}
+
+export function hasNativeScript(value: string): boolean {
+  return NATIVE_CHAR.test(value.normalize("NFKC"));
 }
 
 /**

@@ -31,7 +31,7 @@ export interface CatalogSearchOptions {
   /** Called with the rows found so far while slower catalogs are still searching. */
   onEarlyRows?: (tracks: QobuzTrack[]) => void;
   /** Lets the search return without the slower catalogs. */
-  isEnough?: (tracks: QobuzTrack[]) => boolean;
+  isEnough?: (tracks: QobuzTrack[], muzoIsLate: boolean) => boolean;
   /** Called with every row after such an early return. */
   onAllRows?: (tracks: QobuzTrack[]) => void;
 }
@@ -106,7 +106,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
       if (!isEnough) return false;
       const until = (ms: number) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms - (Date.now() - startedAt))));
       await Promise.all([until(SEARCH_PATIENCE_MS), Promise.race([searches.get('muzo'), until(MUZO_PATIENCE_MS)])]);
-      return rows.size + failures.size < sources.length && isEnough(collected());
+      return rows.size + failures.size < sources.length && isEnough(collected(), searches.has('muzo') && timings.muzo === undefined);
     }).catch(() => false);
     const finished = await Promise.race([all.then(() => true), early.then(enough => enough ? false : all.then(() => true))]);
     if (!finished) {
@@ -227,7 +227,7 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
         // lossless recordings compete, and two at a time to keep connections free.
         const following = candidates[next];
         if (quality === 'LOSSLESS' && running < 2 && following)
-          hedge = setTimeout(startNext, this.resolving.has(streamKey(following)) ? 0 : HEDGE_DELAY_MS);
+          hedge = setTimeout(startNext, prepared || this.resolving.has(streamKey(following)) ? 0 : HEDGE_DELAY_MS);
       };
       startNext();
     });

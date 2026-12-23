@@ -29,7 +29,7 @@ export class MuzoProvider implements QobuzProvider {
         for (const item of section.items) if (isRecord(item) && item.type === 'song') rows.push(item);
     }
     const seen = new Set<string>();
-    return rows.flatMap(row => {
+    const tracks = rows.flatMap((row): QobuzTrack[] => {
       const subtitle = stringValue(row.subtitle);
       const id = stringValue(row.videoId) ?? stringValue(row.id);
       const title = stringValue(row.title);
@@ -51,6 +51,8 @@ export class MuzoProvider implements QobuzProvider {
         artworkURL, format: 'flac', audioQuality: 'LOSSLESS',
       }];
     });
+    if (!tracks.length) logEmptySearch(body, rows.length);
+    return tracks;
   }
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
@@ -218,6 +220,18 @@ export class MuzoProvider implements QobuzProvider {
     }
     return response.json();
   }
+}
+
+/** Shows whether Muzo found nothing or only answered with types this addon skips. */
+function logEmptySearch(body: Row, songs: number): void {
+  const items = (body.sections as unknown[]).flatMap(section => isRecord(section) && Array.isArray(section.items) ? section.items : []);
+  const types: Record<string, number> = {};
+  for (const item of items) {
+    const type = isRecord(item) ? String(item.type).slice(0, 20) : 'invalid';
+    types[type] = (types[type] ?? 0) + 1;
+  }
+  console.warn(JSON.stringify({ level: 'warn', code: 'MUZO_SEARCH_EMPTY', songs, types,
+    top: isRecord(body.topResult) ? String(body.topResult.type).slice(0, 20) : null, keys: Object.keys(body).slice(0, 12) }));
 }
 
 function isVideoResult(row: Row, subtitle?: string, artist?: string): boolean {
