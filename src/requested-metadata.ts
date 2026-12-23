@@ -4,10 +4,11 @@ import type { QobuzTrack } from "./types.js";
 
 /**
  * Echo sends "<title> <artist>" and drops a result whose names are written
- * differently from its library entry ("柊マグネタイト" for "Hiiragi Magnetite").
- * Once a native-script result is confirmed to be the requested song, return it
- * under the names Echo sent. Everything else keeps its catalog names, because a
- * cover returned under the original artist's name would play the wrong song.
+ * differently from its library entry ("柊マグネタイト" for "Hiiragi Magnetite", or
+ * an extra artist). Once a result has the requested title and at least one
+ * requested artist, return it under the names Echo sent. Everything else keeps
+ * its catalog names, because a cover returned under the original artist's name
+ * would play the wrong song.
  */
 export function withRequestedMetadata(query: string, tracks: QobuzTrack[]): QobuzTrack[] {
   const text = query.normalize("NFKC").replace(/\s+/gu, " ").trim();
@@ -21,7 +22,7 @@ export function withRequestedMetadata(query: string, tracks: QobuzTrack[]): Qobu
   return tracks.map(track => {
     if (!track.artist || voicesConflict(wantedVoices, creditedVoices(track.title, track.artist)) || (!wantsVersion && isAlternateVersion(track.title))) return track;
     const title = normalizeTrackText(coreTitle(track.title));
-    if (!NATIVE.test(title) || !wantedText.startsWith(title)) return track;
+    if (!title || !wantedText.startsWith(title)) return track;
 
     const spelled = splitArtists(track.artist).filter(name => !isSynthVoice(name))
       .map(name => NATIVE.test(name) ? findRomanizedName(spans, name) : findLatinName(text, spans, name)).find(Boolean);
@@ -82,7 +83,7 @@ function splitAt(text: string, name: string): Request | undefined {
   const start = text.lastIndexOf(name);
   const title = text.slice(0, start).trim();
   // After a comma the name is a second artist, so the start is unknown.
-  return start > 0 && NATIVE.test(title) && !/[,&、(\[]$/u.test(title)
+  return start > 0 && !/[,&、(\[]$/u.test(title)
     ? { title: title.replace(/\s+[-–—|]$/u, ""), artist: tidyArtist(text.slice(start)) } : undefined;
 }
 
