@@ -1,7 +1,9 @@
+import { readShared, writeShared } from '../shared-cache.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const ROOT = 'https://data.kouzu.in/api/v1';
 const QUOTA_PAUSE_MS = 10 * 60_000;
+const RESOLVED_TTL_MS = 6 * 60 * 60_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -77,7 +79,7 @@ export class MuzoProvider implements QobuzProvider {
     let upstream = await open(resolvedUrl ?? await this.resolveLosslessUrl(id));
     if (!upstream) {
       this.resolvedFlac.delete(id);
-      upstream = await open(await this.resolveLosslessUrl(id));
+      upstream = await open(await this.resolveLosslessUrl(id, true));
     }
     if (!upstream) return Response.json({ error: 'Muzo FLAC rendition unavailable' }, { status: 502 });
 
@@ -100,12 +102,22 @@ export class MuzoProvider implements QobuzProvider {
     return new Response(request.method === 'HEAD' ? null : upstream.body, { status: upstream.status, headers: responseHeaders });
   }
 
-  private async resolveLosslessUrl(id: string): Promise<string | null> {
+  private async resolveLosslessUrl(id: string, renew = false): Promise<string | null> {
     const cached = this.resolvedFlac.get(id);
     if (cached && cached.expiresAt > Date.now()) return cached.url;
     if (cached) this.resolvedFlac.delete(id);
 
+    // Another Worker instance may have paid for this lookup already. The link is
+    // probed again, so an expired one costs a lookup and never a failed song.
+    const shared = renew ? undefined : await readShared<{ url: string; expiresAt: number }>('muzo-flac:' + id);
+    if (shared && shared.expiresAt > Date.now() && URL.canParse(shared.url) && isSafeCdnUrl(new URL(shared.url)) &&
+        await this.probeFlac(new URL(shared.url)).catch(() => false)) {
+      this.resolvedFlac.set(id, shared);
+      return shared.url;
+    }
+
     if (this.quotaPausedUntil > Date.now()) return this.unavailable(id, 'quota paused');
+    const startedAt = Date.now();
     const endpoint = new URL(ROOT + '/stream/lossless');
     endpoint.searchParams.set('id', id);
     const response = await fetch(endpoint, {
@@ -119,6 +131,7 @@ export class MuzoProvider implements QobuzProvider {
     }
 
     const body = await response.json() as LosslessLookup;
+    const lookupMs = Date.now() - startedAt;
     if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format));
     const candidates = [
       ...(Array.isArray(body.urls) ? body.urls : []),
@@ -133,7 +146,10 @@ export class MuzoProvider implements QobuzProvider {
       seen.add(url.toString());
       if (await this.probeFlac(url)) {
         const value = url.toString();
-        this.resolvedFlac.set(id, { url: value, expiresAt: Date.now() + 6 * 60 * 60 * 1000 });
+        const resolved = { url: value, expiresAt: Date.now() + RESOLVED_TTL_MS };
+        this.resolvedFlac.set(id, resolved);
+        writeShared('muzo-flac:' + id, resolved, RESOLVED_TTL_MS);
+        console.log(JSON.stringify({ level: 'info', code: 'MUZO_STREAM_TIMING', lookupMs, probeMs: Date.now() - startedAt - lookupMs }));
         return value;
       }
     }

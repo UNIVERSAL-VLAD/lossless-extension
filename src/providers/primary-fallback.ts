@@ -1,6 +1,7 @@
 import type { Config } from '../config.js';
 import { coreTitle, normalizeTrackText } from '../normalize.js';
 import { isRomanizationOf, isSynthVoice, splitArtists } from '../romanize.js';
+import { keepAlive } from '../request-context.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 import { MonochromeProvider } from './monochrome.js';
 import { NeteaseProvider } from './netease.js';
@@ -8,6 +9,10 @@ import { JooxProvider } from './joox.js';
 import { MuzoProvider } from './muzo.js';
 import { KuwoProvider } from './kuwo.js';
 import { KugouProvider } from './kugou.js';
+
+// Echo gives up after ten seconds. When the selected source is still silent
+// after this long, the same recording is also requested from the next one.
+const HEDGE_DELAY_MS = 1500;
 
 export type TrackPayload = {
   source: 'muzo' | 'kuwo' | 'kugou' | 'netease' | 'joox';
@@ -46,7 +51,15 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   /** Every provider's rows in a fixed provider order, without fallback links. */
   async searchCatalogs(query: string, quality: Quality, atmos: string, useMuzo = true): Promise<QobuzTrack[]> {
     const sources = useMuzo ? ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const : ['kuwo', 'kugou', 'netease', 'joox'] as const;
-    const results = await Promise.allSettled(sources.map(async source => this[source].search(query, quality, atmos)));
+    const startedAt = Date.now();
+    const timings: Record<string, number> = {};
+    const timed = async (source: TrackPayload['source'], search: () => Promise<QobuzTrack[]>) => {
+      try { return await search(); } finally { timings[source] = Date.now() - startedAt; }
+    };
+    const others = sources.filter(source => source !== 'joox').map(source => timed(source, () => this[source].search(query, quality, atmos)));
+    const joox = timed('joox', () => this.joox.search(query, quality, atmos, Promise.allSettled(others)));
+    const results = await Promise.allSettled([...others, joox]);
+    console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings }));
     // A quota or outage at one provider is otherwise invisible in the logs.
     results.forEach((result, index) => {
       if (result.status === 'rejected') console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
@@ -104,15 +117,44 @@ export class PrimaryFallbackProvider extends MonochromeProvider implements Qobuz
   async getStreamWithFallback(trackId: string, quality: Quality, atmos: string): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const payload = this.decodeTrack(trackId);
     if (!payload) return null;
-    for (const candidate of [payload, ...(payload.fallbacks ?? [])]) {
-      try {
-        const stream = await this.providerStream(candidate, quality, atmos);
-        if (stream) return { stream, upstreamId: this.encodePayload(candidate) };
-      } catch {
-        // Continue after a source-specific 404, timeout, or malformed response.
-      }
-    }
-    return null;
+    const candidates = [payload, ...(payload.fallbacks ?? [])];
+    const startedAt = Date.now();
+    const attempts: Array<{ source: string; ms: number; ok: boolean }> = [];
+    let next = 0, running = 0, finished = false;
+    let hedge: ReturnType<typeof setTimeout> | undefined;
+
+    return new Promise(resolve => {
+      const finish = (result: { stream: QobuzStream; upstreamId: string } | null) => {
+        finished = true;
+        clearTimeout(hedge);
+        console.log(JSON.stringify({ level: 'info', code: 'STREAM_TIMING', ms: Date.now() - startedAt, attempts }));
+        resolve(result);
+      };
+      const startNext = () => {
+        clearTimeout(hedge);
+        const candidate = candidates[next];
+        if (!candidate) { if (!running) finish(null); return; }
+        // Muzo has a small daily quota, so it never runs merely as a precaution.
+        if (running && candidate.source === 'muzo') return;
+        next++;
+        running++;
+        const began = Date.now();
+        const attempt = (async () => this.providerStream(candidate, quality, atmos))().catch(() => null).then(stream => {
+          // A null is a source-specific 404, timeout, or malformed response.
+          running--;
+          if (finished) return;
+          attempts.push({ source: candidate.source, ms: Date.now() - began, ok: !!stream });
+          if (stream) finish({ stream, upstreamId: this.encodePayload(candidate) });
+          else startNext();
+        });
+        // Keep a paid Muzo lookup even if another source answers first.
+        if (candidate.source === 'muzo') keepAlive(attempt);
+        // Lower qualities may legitimately differ per source, so only identical
+        // lossless recordings compete, and two at a time to keep connections free.
+        if (quality === 'LOSSLESS' && running < 2) hedge = setTimeout(startNext, HEDGE_DELAY_MS);
+      };
+      startNext();
+    });
   }
 
   private providerStream(payload: Omit<TrackPayload, 'fallbacks'>, quality: Quality, atmos: string): Promise<QobuzStream | null> {
