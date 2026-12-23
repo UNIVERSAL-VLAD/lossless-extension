@@ -1,4 +1,4 @@
-import { createHmac } from "node:crypto";
+import { createHmac, randomBytes } from "node:crypto";
 import { loadConfig, type Environment } from "./config.js";
 import { homePage } from "./home.js";
 import { TtlCache } from "./cache.js";
@@ -48,9 +48,21 @@ function readAudioTicket(ticket: string | null, trackId: string, secret: string)
   } catch { return undefined; }
 }
 
+/**
+ * The key that signs /audio links. It comes from the Muzo key, which is already
+ * a Cloudflare Secret, so there is nothing extra to set up. Without one the key
+ * is random: another instance then rejects the ticket and /audio looks the same
+ * track up again. A key written in this public code would let anyone sign links
+ * to other sites and use the Worker as an open proxy.
+ */
+function audioTicketKey(muzoApiKey: string | undefined): string {
+  const secret = muzoApiKey?.trim();
+  return secret ? createHmac("sha256", secret).update("lossless-extension-audio-ticket-v2").digest("base64url")
+    : randomBytes(32).toString("base64url");
+}
+
 function requireHmac(payload: string, secret: string): string {
-  return createHmac("sha256", secret || "lossless-extension-kuwo-audio-v1")
-    .update(payload).digest("base64url").slice(0, 32);
+  return createHmac("sha256", secret).update(payload).digest("base64url").slice(0, 32);
 }
 
 function timingSafeStringEqual(a: Uint8Array, b: Uint8Array): boolean {
@@ -99,6 +111,7 @@ function parseQuality(value?: string): Quality {
 }
 
 function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
+  const ticketKey = audioTicketKey(config.muzoApiKey);
   const routes: Route[] = [];
   const get = (pattern: RegExp, handler: Handler) => routes.push({ pattern, handler });
 
@@ -314,7 +327,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               rendition.url,
               rendition.format ?? "flac",
               playbackId,
-              config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
+              ticketKey,
             ));
           }
           if (quality !== "LOSSLESS") audioUrl.searchParams.set("quality", quality.toLowerCase());
@@ -351,7 +364,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // Muzo re-resolves the same track itself when the ticket's URL has expired.
         if (provider instanceof PrimaryFallbackProvider && provider.isMuzoTrack(upstreamId)) {
           const resolvedUrl = readAudioTicket(
-            params.get("ticket"), id, config.qobuzIdSecret ?? "lossless-extension-track-id-v1",
+            params.get("ticket"), id, ticketKey,
           );
           return provider.fetchMuzoAudio(upstreamId, request, resolvedUrl?.url);
         }
@@ -365,7 +378,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const isPrimaryResolvedTrack = provider instanceof PrimaryFallbackProvider && !provider.isMuzoTrack(upstreamId);
         const usesResolvedUrlTicket = isKuwoOrKugou || isPrimaryResolvedTrack;
         const ticket = usesResolvedUrlTicket
-          ? readAudioTicket(params.get("ticket"), id, (config.qobuzIdSecret ?? "lossless-extension-track-id-v1"))
+          ? readAudioTicket(params.get("ticket"), id, ticketKey)
           : undefined;
         // Use the exact URL resolved by /stream for every non-Muzo root candidate
         // and for isolated Kuwo/Kugou. Never re-run provider selection in /audio.

@@ -5,7 +5,6 @@ export interface Config {
   cacheTtlMs: number;
   neteaseBaseUrl?: string;
   muzoApiKey?: string;
-  qobuzIdSecret?: string;
 }
 export type Environment = Record<string, string | undefined>;
 
@@ -23,6 +22,5 @@ export function loadConfig(env: Environment = process.env): Config {
     cacheTtlMs: positiveInt(env, "CACHE_TTL_SECONDS", 300) * 1000,
     neteaseBaseUrl: env.NETEASE_METING_BASE_URL ?? "https://api.qijieya.cn/meting/",
     muzoApiKey: env.MUZO_API_KEY,
-    qobuzIdSecret: env.QOBUZ_ID_SECRET,
   };
 }
