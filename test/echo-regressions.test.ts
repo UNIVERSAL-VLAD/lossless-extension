@@ -427,3 +427,25 @@ test("one shared artist is enough when a catalog lists more of them", async () =
   });
   assert.deepEqual(payloadOf(tracks[0].id).fallbacks.map((item: any) => item.source), ["kuwo"]);
 });
+
+test("a kanji-only artist confirmed by two catalogs is returned under the name Echo sent", async () => {
+  const query = "オーバーライド Yoshida Yasei";
+  const tracks = await searchRows(query, {
+    kuwo: [kuwoRow("オーバーライド", "吉田夜世"), { ...kuwoRow("オーバーライド", "Elowen"), MUSICRID: "MUSIC_2" }, { ...kuwoRow("オーバーライド", "まふまふ"), MUSICRID: "MUSIC_3" }],
+    kugou: [kugouRow("オーバーライド", "吉田夜世", 138), { ...kugouRow("オーバーライド", "all at once", 150), hash: "c".repeat(32), sqhash: "d".repeat(32) }],
+  });
+  assert.deepEqual(named(tracks, "Kuwo").filter(row => row[1] === "Yoshida Yasei"), [["オーバーライド", "Yoshida Yasei"]]);
+  assert.deepEqual(named(tracks, "Kugou").filter(row => row[1] === "Yoshida Yasei"), [["オーバーライド", "Yoshida Yasei"]]);
+  assert.equal(named(tracks, "Kuwo").filter(row => row[1] === "吉田夜世").length, 0);
+});
+
+test("a kanji-only artist listed by one catalog alone, or two competing artists, keeps its catalog name", async () => {
+  const single = await searchRows("オーバーライド Yoshida Yasei", { kuwo: [kuwoRow("オーバーライド", "吉田夜世")] });
+  assert.deepEqual(named(single, "Kuwo"), [["オーバーライド", "吉田夜世"]]);
+  const competing = await searchRows("オーバーライド Yoshida Yasei", {
+    kuwo: [kuwoRow("オーバーライド", "吉田夜世"), { ...kuwoRow("オーバーライド", "別の人"), MUSICRID: "MUSIC_2" }],
+    kugou: [kugouRow("オーバーライド", "吉田夜世"), { ...kugouRow("オーバーライド", "別の人"), hash: "c".repeat(32), sqhash: "d".repeat(32) }],
+  });
+  assert.deepEqual(named(competing, "Kuwo").filter(row => row[1] !== "吉田夜世" && row[1] !== "別の人"), []);
+  assert.ok(named(competing, "Kuwo").every(row => row[1] !== "Yoshida Yasei"));
+});
