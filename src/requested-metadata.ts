@@ -18,8 +18,12 @@ export function withRequestedMetadata(query: string, tracks: QobuzTrack[]): Qobu
   const exact = exactRequest(text, tracks);
   const agreed = exact ? agreedArtist(exact, tracks) : undefined;
   const wantedVoices = creditedVoices(text);
+  const kanji = kanjiArtistAgreement(text, tracks);
 
   return tracks.map(track => {
+    if (kanji && track.artist && normalizeTrackText(coreTitle(track.title)) === kanji.titleKey && artistKey(track) === kanji.artistKey &&
+        !voicesConflict(wantedVoices, creditedVoices(track.title, track.artist)) && !(!wantsVersion && isAlternateVersion(track.title)))
+      return { ...track, title: kanji.title, artist: kanji.artist };
     if (!track.artist || voicesConflict(wantedVoices, creditedVoices(track.title, track.artist)) || (!wantsVersion && isAlternateVersion(track.title))) return track;
     const title = normalizeTrackText(coreTitle(track.title));
     if (!title || !wantedText.startsWith(title)) return track;
@@ -69,6 +73,36 @@ function exactRequest(text: string, tracks: QobuzTrack[]): (Request & { track: Q
     }
   }
   return undefined;
+}
+
+const LATIN_TAIL = /\s+([A-Za-z][A-Za-z.'’ -]*[A-Za-z.])$/u;
+
+/**
+ * Echo sends "<native title> <Latin artist>", while a catalog may list the same
+ * artist in kanji only, which no spelling can be matched to. Such a name is
+ * accepted when two catalogs list it for that title and no other kanji artist
+ * is listed by two catalogs too. A cover by one artist alone never qualifies.
+ */
+function kanjiArtistAgreement(text: string, tracks: QobuzTrack[]): (Request & { titleKey: string; artistKey: string }) | undefined {
+  const tail = LATIN_TAIL.exec(text);
+  if (!tail) return undefined;
+  const title = text.slice(0, tail.index).trim();
+  const artist = tidyArtist(tail[1]!);
+  // "<title> - <Latin title> <artist>" is another shape, handled elsewhere.
+  if (!NATIVE.test(title) || /[A-Za-z]|[-–—|]$/u.test(title) || !artist) return undefined;
+  const titleKey = normalizeTrackText(coreTitle(title));
+  const sources = new Map<string, Set<string>>();
+  for (const track of tracks) {
+    if (normalizeTrackText(coreTitle(track.title)) !== titleKey) continue;
+    const name = splitArtists(track.artist).find(item => !isSynthVoice(item));
+    // Every kanji name counts as a rival, even one with a reading, so only one artist may qualify.
+    if (!name || !NATIVE.test(name)) continue;
+    const key = normalizeTrackText(name);
+    sources.set(key, (sources.get(key) ?? new Set()).add(sourceOf(track)));
+  }
+  const agreed = [...sources].filter(([, found]) => found.size >= 2);
+  const [only] = agreed;
+  return agreed.length === 1 && !hasKnownReading(only![0]) ? { title, artist, titleKey, artistKey: only![0] } : undefined;
 }
 
 /** An artist the catalog lists in Latin letters too, when the query's artist part starts with that name. */
