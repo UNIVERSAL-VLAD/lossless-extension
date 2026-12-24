@@ -472,3 +472,24 @@ test("Kugou is asked for the bare title when it returns nothing for the full que
     assert.deepEqual(named(tracks, "Kuwo"), [["オーバーライド", "Yoshida Yasei"]]);
   });
 });
+
+test("a failed Kuwo resolver is logged by name and reason, never by URL", async () => {
+  const warnings: string[] = [];
+  const original = console.warn;
+  console.warn = (message: string) => { warnings.push(String(message)); };
+  try {
+    await withFetch(url => url.hostname === "search.kuwo.cn"
+      ? Response.json({ abslist: [kuwoRow("Halo", "Beyoncé", 200)] })
+      : new Response("down", { status: 500 }), async () => {
+      const { tracks } = await (await worker.fetch(new Request("https://x.example/search?q=Halo"), { MUZO_API_KEY: "kuwo-log" })).json() as { tracks: any[] };
+      const response = await worker.fetch(new Request("https://x.example/stream/" + tracks[0].id), { MUZO_API_KEY: "kuwo-log" });
+      assert.equal(response.status, 404);
+    });
+  } finally { console.warn = original; }
+  const failed = warnings.filter(line => line.includes("KUWO_RESOLVER_FAILED"));
+  assert.equal(failed.length, 3, "one line per resolver");
+  for (const line of failed) {
+    assert.doesNotMatch(line, /https?:\/\//);
+    assert.match(line, /"resolver":"(kxwa|haitangw|nxinxz)"/);
+  }
+});

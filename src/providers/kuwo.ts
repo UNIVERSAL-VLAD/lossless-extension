@@ -100,7 +100,13 @@ export class KuwoProvider implements QobuzProvider {
       return inspected;
     });
     try {
-      const inspected = await Promise.any(attempts);
+      // Log why each resolver failed, by name and error code only: never a URL or key.
+      const reasons = attempts.map((attempt, index) => attempt.catch(error => {
+        const code = error instanceof Error && /^[A-Za-z0-9_]{1,60}$/.test(error.message) ? error.message : (error instanceof Error ? error.name : 'UNKNOWN');
+        console.warn(JSON.stringify({ level: 'warn', code: 'KUWO_RESOLVER_FAILED', resolver: RESOLVERS[index]!.name, reason: code.slice(0, 60) }));
+        throw error;
+      }));
+      const inspected = await Promise.any(reasons);
       return {
         url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
         quality: 'LOSSLESS', manifest: 'none', encrypted: false,
