@@ -449,3 +449,26 @@ test("a kanji-only artist listed by one catalog alone, or two competing artists,
   assert.deepEqual(named(competing, "Kuwo").filter(row => row[1] !== "吉田夜世" && row[1] !== "別の人"), []);
   assert.ok(named(competing, "Kuwo").every(row => row[1] !== "Yoshida Yasei"));
 });
+
+test("Kugou is asked for the bare title when it returns nothing for the full query", async () => {
+  const env = { MUZO_API_KEY: "bare-title" };
+  const kugouKeywords: string[] = [];
+  const handler: Handler = url => {
+    if (url.hostname === "mobiles.kugou.com") {
+      const keyword = url.searchParams.get("keyword")!;
+      kugouKeywords.push(keyword);
+      return Response.json({ status: 1, data: { info: keyword === "オーバーライド" ? [kugouRow("オーバーライド", "吉田夜世", 138)] : [] } });
+    }
+    if (url.hostname === "data.kouzu.in") return Response.json({ sections: [{ items: [] }] });
+    if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: [kuwoRow("オーバーライド", "吉田夜世", 138)] });
+    if (url.hostname === "music.163.com") return Response.json({ result: { songs: [] } });
+    if (url.hostname === "music-api.gdstudio.xyz") return Response.json([]);
+    throw new Error("unexpected " + url);
+  };
+  await withFetch(handler, async () => {
+    const response = await worker.fetch(new Request("https://x.example/search?q=" + encodeURIComponent("オーバーライド Yoshida Yasei")), env);
+    const { tracks } = await response.json() as { tracks: any[] };
+    assert.ok(kugouKeywords.includes("オーバーライド"), kugouKeywords.join(" | "));
+    assert.deepEqual(named(tracks, "Kuwo"), [["オーバーライド", "Yoshida Yasei"]]);
+  });
+});
