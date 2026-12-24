@@ -13,6 +13,7 @@ You need:
 - The **Echo Music** app. If you do not have it, download the APK from [Echo Music Releases](https://github.com/EchoMusicApp/Echo-Music/releases).
 - A free [GitHub account](https://github.com/signup).
 - A free [Cloudflare account](https://dash.cloudflare.com/sign-up). Cloudflare is the company that will run your server.
+- A free [data.kouzu.in account](https://data.kouzu.in/). This is where you get the key for Muzo, the main music source. Step 1 shows you how.
 
 ---
 
