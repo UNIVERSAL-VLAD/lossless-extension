@@ -7,7 +7,7 @@ import { readShared, writeShared } from "./shared-cache.js";
 import { SingleFlight } from "./single-flight.js";
 import { AppError, badRequest, notFound } from "./errors.js";
 import { filterRelevantSearchResults, hasCompleteMatch, hasLikelyMatch, hasNativeScript, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
-import { withRequestedMetadata } from "./requested-metadata.js";
+import { kanjiArtistAgreement, withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { NeteaseProvider } from "./providers/netease.js";
 import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
@@ -22,6 +22,7 @@ type VersionMetadata = { id?: string };
 // Players keep requesting ranges for as long as the song plays or stays paused.
 const AUDIO_TICKET_TTL_MS = 2 * 60 * 60_000;
 const MAX_ROOT_RESULTS = 10;
+const LATIN_ARTIST_TAIL = /\s[A-Za-z][A-Za-z.'’ -]*[A-Za-z.]$/u;
 const SHARED_SEARCH_TTL_MS = 60 * 60_000;
 
 function createAudioTicket(url: string, format: string, trackId: string, secret: string): string {
@@ -251,7 +252,10 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               found.push(track);
             }
           } catch (error) { failure = error; break; }
-          if (hasStrongSearchMatch(query, found)) break;
+          // A kanji-only artist needs a second catalog to agree. Kugou often has
+          // the same song only under the bare title, so that search is still made.
+          const needsSecondCatalog = hasNativeScript(query) && LATIN_ARTIST_TAIL.test(query) && !kanjiArtistAgreement(query, found);
+          if (hasStrongSearchMatch(query, found) && !needsSecondCatalog) break;
         }
         if (!answered) throw failure;
         const tracks = publish(found);
