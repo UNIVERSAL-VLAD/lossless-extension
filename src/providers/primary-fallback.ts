@@ -15,11 +15,18 @@ import { KugouProvider } from './kugou.js';
 // When the selected source is still silent after this long, the same recording
 // is also requested from the next one.
 const HEDGE_DELAY_MS = 500;
-// How long a certain match waits for slower catalogs that could only add rows.
-const SEARCH_PATIENCE_MS = 1200;
+// How long a browser search with a certain match waits for catalogs that could
+// only add rows. Echo needs one song, so it does not wait for them at all.
+const BROWSER_PATIENCE_MS = 1200;
 // Muzo is the preferred source, so both a search and a playback give it this
 // long before they settle for the same recording from another source.
 const MUZO_PATIENCE_MS = 2500;
+// A slow catalog may hold back a found song, and then a merely likely one, this long.
+export const FOUND_DEADLINE_MS = 4000;
+export const LIKELY_DEADLINE_MS = 6000;
+// JOOX is often down or refuses requests, so it gets little time and rests after an error.
+const JOOX_GRACE_MS = 250;
+const JOOX_PAUSE_MS = 10 * 60_000;
 // Resolved CDN links are short-lived; /audio renews one that expires sooner.
 const READY_STREAM_TTL_MS = 8 * 60_000;
 const ALL_SOURCES = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
@@ -27,10 +34,14 @@ type Source = typeof ALL_SOURCES[number];
 
 export interface CatalogSearchOptions {
   useMuzo?: boolean;
+  /** A shorter query, searched alongside the full one everywhere but on Muzo and JOOX. */
+  alsoSearch?: string;
+  /** Return as soon as there is enough, instead of giving other catalogs time to add rows. */
+  hurry?: boolean;
   /** Called with the rows found so far while slower catalogs are still searching. */
   onEarlyRows?: (tracks: QobuzTrack[]) => void;
   /** Lets the search return without the slower catalogs. */
-  isEnough?: (tracks: QobuzTrack[], muzoIsLate: boolean) => boolean;
+  isEnough?: (tracks: QobuzTrack[], muzoIsLate: boolean, elapsedMs: number) => boolean;
   /** Called with every row after such an early return. */
   onAllRows?: (tracks: QobuzTrack[]) => void;
 }
@@ -55,7 +66,9 @@ export class PrimaryFallbackProvider implements QobuzProvider {
   private readonly kuwo: KuwoProvider;
   private readonly kugou: KugouProvider;
   private readonly readyStreams = new TtlCache<QobuzStream>(READY_STREAM_TTL_MS);
-  private readonly resolving = new SingleFlight<QobuzStream | null>();
+  // A run that belongs to a finished request may never answer, so do not wait long for it.
+  private readonly resolving = new SingleFlight<QobuzStream | null>(4000);
+  private jooxPausedUntil = 0;
 
   constructor(config: Config) {
     this.netease = new NeteaseProvider(config);
@@ -71,46 +84,88 @@ export class PrimaryFallbackProvider implements QobuzProvider {
 
   /** Every provider's rows in a fixed provider order, without fallback links. */
   async searchCatalogs(query: string, quality: Quality, atmos: string, options: CatalogSearchOptions = {}): Promise<QobuzTrack[]> {
-    const { useMuzo = true, onEarlyRows, isEnough, onAllRows } = options;
+    const { useMuzo = true, alsoSearch, hurry = false, onEarlyRows, isEnough, onAllRows } = options;
     const sources = ALL_SOURCES.filter(source => useMuzo || source !== 'muzo');
     const startedAt = Date.now();
+    const elapsed = () => Date.now() - startedAt;
+    const until = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, Math.max(0, ms - elapsed())));
     const timings: Record<string, number> = {};
-    const rows = new Map<Source, QobuzTrack[]>();
-    const failures = new Map<Source, unknown>();
-    const run = async (source: Source, search: () => Promise<QobuzTrack[]>) => {
-      try { rows.set(source, (await search()).map(track => this.wrapTrack(track, source, []))); }
-      catch (error) { failures.set(source, error); }
-      finally { timings[source] = Date.now() - startedAt; }
+    const rows = new Map<string, QobuzTrack[]>();
+    const failures = new Map<string, unknown>();
+    const bare = (source: Source) => source + ':title';
+    // Rows of the full query come first, whichever search answers first.
+    const order = [...sources, ...sources.map(bare)];
+    const collected = () => {
+      const seen = new Set<string>();
+      return order.flatMap(job => rows.get(job) ?? []).filter(track => {
+        const payload = this.decodeTrack(track.upstreamId);
+        const identity = payload ? payload.source + payload.id : track.upstreamId;
+        return !seen.has(identity) && !!seen.add(identity);
+      });
     };
-    const collected = () => sources.flatMap(source => rows.get(source) ?? []);
+    let finish: (enough: boolean) => void = () => undefined;
+    const enough = new Promise<boolean>(resolve => { finish = resolve; });
+    let settled = false;
+    const evaluate = () => {
+      if (settled || !isEnough || (!hurry && elapsed() < BROWSER_PATIENCE_MS)) return;
+      const muzoPending = useMuzo && timings.muzo === undefined;
+      if (muzoPending && elapsed() < MUZO_PATIENCE_MS) return;
+      const found = collected();
+      if (found.length && isEnough(found, muzoPending, elapsed())) { settled = true; finish(true); }
+    };
+    const run = async (job: string, source: Source, search: () => Promise<QobuzTrack[]>) => {
+      try { rows.set(job, (await search()).map(track => this.wrapTrack(track, source, []))); }
+      catch (error) { failures.set(job, error); }
+      timings[job] = elapsed();
+      // Covers and other rows never make a failing check fail the search.
+      try { evaluate(); } catch { /* The search ends once every catalog is done. */ }
+    };
 
-    const searches = new Map<Source, Promise<void>>();
-    for (const source of sources) if (source !== 'joox') searches.set(source, run(source, () => this[source].search(query, quality, atmos)));
-    const others = Promise.all(searches.values());
-    searches.set('joox', run('joox', () => this.joox.search(query, quality, atmos, others)));
-    const all = Promise.all(searches.values()).then(() => {
-      console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: Date.now() - startedAt, providers: timings,
-        rows: Object.fromEntries([...rows].map(([source, found]) => [source, found.length])) }));
+    const searches = new Map<string, Promise<void>>();
+    for (const source of sources) if (source !== 'joox')
+      searches.set(source, run(source, source, () => this[source].search(query, quality, atmos)));
+    if (alsoSearch) {
+      for (const source of ['kuwo', 'kugou'] as const)
+        searches.set(bare(source), run(bare(source), source, () => this[source].search(alsoSearch, quality, atmos)));
+      // A Worker request may hold six connections, so this one takes its turn.
+      searches.set(bare('netease'), searches.get('netease')!.then(() => settled ? undefined
+        : run(bare('netease'), 'netease', () => this.netease.search(alsoSearch, quality, atmos))));
+    }
+    const main = Promise.all(searches.values());
+    const joox = run('joox', 'joox', async () => {
+      if (this.jooxPausedUntil > Date.now()) throw new Error('JOOX_PAUSED');
+      try { return await this.joox.search(query, quality, atmos, main); }
+      catch (error) { this.jooxPausedUntil = Date.now() + JOOX_PAUSE_MS; throw error; }
+    });
+    const all = Promise.all([main, joox]).then(() => {
+      console.log(JSON.stringify({ level: 'info', code: 'SEARCH_TIMING', ms: elapsed(), providers: timings,
+        rows: Object.fromEntries([...rows].map(([job, found]) => [job, found.length])) }));
       // A quota or outage at one provider is otherwise invisible in the logs.
       for (const [provider, reason] of failures) console.warn(JSON.stringify({ level: 'warn', code: 'PROVIDER_SEARCH_FAILED',
         provider, message: reason instanceof Error ? reason.message : String(reason) }));
     });
+    keepAlive(all);
 
     // Kuwo and Kugou answer first and usually carry the song, so playback can be
-    // prepared, and sometimes the answer sent, before the slowest catalog is done.
-    const early = Promise.all([searches.get('kuwo'), searches.get('kugou')]).then(async () => {
-      if (rows.size + failures.size < sources.length) onEarlyRows?.(collected());
-      if (!isEnough) return false;
-      const until = (ms: number) => new Promise(resolve => setTimeout(resolve, Math.max(0, ms - (Date.now() - startedAt))));
-      await Promise.all([until(SEARCH_PATIENCE_MS), Promise.race([searches.get('muzo'), until(MUZO_PATIENCE_MS)])]);
-      return rows.size + failures.size < sources.length && isEnough(collected(), searches.has('muzo') && timings.muzo === undefined);
-    }).catch(() => false);
-    const finished = await Promise.race([all.then(() => true), early.then(enough => enough ? false : all.then(() => true))]);
-    if (!finished) {
-      keepAlive(all.then(() => onAllRows?.(collected())));
+    // prepared before the slowest catalog is done.
+    if (onEarlyRows) Promise.all([searches.get('kuwo'), searches.get('kugou')]).then(() => {
+      if (!settled) onEarlyRows(collected());
+    }).catch(() => undefined);
+    if (isEnough) for (const ms of [BROWSER_PATIENCE_MS, MUZO_PATIENCE_MS, FOUND_DEADLINE_MS, LIKELY_DEADLINE_MS])
+      until(ms).then(evaluate).catch(() => undefined);
+    // JOOX matters only when nothing else has the song.
+    const done = main.then(async () => {
+      if (collected().length) await Promise.race([joox, new Promise(resolve => setTimeout(resolve, JOOX_GRACE_MS))]);
+      else await joox;
+      return false;
+    });
+    const early = await Promise.race([enough, done]);
+    settled = true;
+    if (early) {
+      keepAlive(main.then(() => onAllRows?.(collected())));
       return collected();
     }
-    if (failures.size === sources.length) throw new Error('ALL_PROVIDERS_FAILED');
+    if (sources.every(source => failures.has(source))) throw new Error('ALL_PROVIDERS_FAILED');
     return collected();
   }
 
@@ -119,13 +174,13 @@ export class PrimaryFallbackProvider implements QobuzProvider {
    * Comparison keys are computed once per track: doing it per pair is what
    * made large result sets exceed the Worker CPU limit.
    */
-  linkFallbacks(tracks: QobuzTrack[], query = ''): QobuzTrack[] {
+  linkFallbacks(tracks: QobuzTrack[], query = '', limit = tracks.length): QobuzTrack[] {
     const wantedVoices = creditedVoices(query);
     const recordings = tracks.map(track => {
       const payload = this.decodeTrack(track.upstreamId);
       return payload ? { payload, key: recordingKey(track, payload) } : null;
     });
-    return tracks.map((track, index) => {
+    return tracks.slice(0, limit).map((track, index) => {
       const own = recordings[index];
       if (!own) return track;
       const fallbacks: Array<Omit<TrackPayload, 'fallbacks'>> = [];

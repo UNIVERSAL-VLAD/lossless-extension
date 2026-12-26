@@ -83,7 +83,7 @@ const LATIN_TAIL = /\s+([A-Za-z][A-Za-z.'’ -]*[A-Za-z.])$/u;
  * accepted when two catalogs list it for that title and no other kanji artist
  * is listed by two catalogs too. A cover by one artist alone never qualifies.
  */
-export function kanjiArtistAgreement(text: string, tracks: QobuzTrack[]): (Request & { titleKey: string; artistKey: string }) | undefined {
+function kanjiArtistAgreement(text: string, tracks: QobuzTrack[]): (Request & { titleKey: string; artistKey: string }) | undefined {
   const tail = LATIN_TAIL.exec(text);
   if (!tail) return undefined;
   const title = text.slice(0, tail.index).trim();
