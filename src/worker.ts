@@ -6,11 +6,11 @@ import { runInRequest, type ExecutionContextLike } from "./request-context.js";
 import { readShared, writeShared } from "./shared-cache.js";
 import { SingleFlight } from "./single-flight.js";
 import { AppError, badRequest, notFound } from "./errors.js";
-import { filterRelevantSearchResults, hasCompleteMatch, hasLikelyMatch, hasNativeScript, hasStrongSearchMatch, normalizeTrack, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
-import { kanjiArtistAgreement, withRequestedMetadata } from "./requested-metadata.js";
+import { filterRelevantSearchResults, hasCompleteMatch, hasLikelyMatch, hasNativeScript, hasStrongSearchMatch, normalizeTrack, normalizeTrackText, publicId, searchQueryVariants, searchTrackIdentity, streamResponse, upstreamIdFromPublicId } from "./normalize.js";
+import { withRequestedMetadata } from "./requested-metadata.js";
 import { createSourceProvider } from "./providers/index.js";
 import { NeteaseProvider } from "./providers/netease.js";
-import { PrimaryFallbackProvider } from "./providers/primary-fallback.js";
+import { FOUND_DEADLINE_MS, LIKELY_DEADLINE_MS, PrimaryFallbackProvider } from "./providers/primary-fallback.js";
 import { MuzoProvider } from "./providers/muzo.js";
 import { KuwoProvider } from "./providers/kuwo.js";
 import { KugouProvider } from "./providers/kugou.js";
@@ -22,7 +22,6 @@ type VersionMetadata = { id?: string };
 // Players keep requesting ranges for as long as the song plays or stays paused.
 const AUDIO_TICKET_TTL_MS = 2 * 60 * 60_000;
 const MAX_ROOT_RESULTS = 10;
-const LATIN_ARTIST_TAIL = /\s[A-Za-z][A-Za-z.'’ -]*[A-Za-z.]$/u;
 const SHARED_SEARCH_TTL_MS = 60 * 60_000;
 
 function createAudioTicket(url: string, format: string, trackId: string, secret: string): string {
@@ -201,7 +200,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const publish = (rows: QobuzTrack[]): PublicTrack[] => {
           let relevant = filterRelevantSearchResults(query, rows);
           if (provider instanceof PrimaryFallbackProvider)
-            relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant), query).slice(0, MAX_ROOT_RESULTS);
+            relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant), query, MAX_ROOT_RESULTS);
           return relevant.flatMap(track => {
             try { return [normalizeTrack(track)]; } catch { return []; }
           });
@@ -220,27 +219,33 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         let failure: unknown;
         let answered = false;
         const variants = searchQueryVariants(query).slice(0, 3);
-        let bareTitle: Promise<QobuzTrack[]> | undefined;
+        // Catalogs often know a Japanese song only without the translation or the
+        // romanized artist Echo adds, so its bare title is searched right away too.
+        const bareTitle = hasNativeScript(query) && provider instanceof PrimaryFallbackProvider ? variants.splice(1, 1)[0] : undefined;
+        const isEcho = /okhttp/i.test(request.headers.get("User-Agent") ?? "");
         const onEarlyRows = (rows: QobuzTrack[]) => {
-          if (hasStrongSearchMatch(query, rows)) { prepare(publish(rows)[0]?.id); return; }
-          // Catalogs often know a Japanese song only without the translation Echo
-          // adds, so its bare title does not wait for the slowest catalog. Kuwo and
-          // Kugou are done here, which keeps the open connections within the limit.
-          if (bareTitle || !hasNativeScript(query) || !variants[1] || !(provider instanceof PrimaryFallbackProvider)) return;
-          bareTitle = provider.searchCatalogs(variants[1], quality, atmos, { useMuzo: false, onEarlyRows });
-          bareTitle.catch(() => undefined);
+          if (hasStrongSearchMatch(query, rows)) prepare(publish(rows)[0]?.id);
+        };
+        const isEnough = (rows: QobuzTrack[], muzoIsLate: boolean, elapsedMs: number): boolean => {
+          if (!(provider instanceof PrimaryFallbackProvider) || !hasStrongSearchMatch(query, rows)) return false;
+          if (elapsedMs >= LIKELY_DEADLINE_MS) return true;
+          const top = publish(rows)[0];
+          // Echo accepts a result whose title and artist are the ones it asked for.
+          const isAnswer = !!top && normalizeTrackText(top.title + (top.artist ?? "")) === normalizeTrackText(query);
+          if (muzoIsLate || elapsedMs >= FOUND_DEADLINE_MS) return isAnswer || hasLikelyMatch(query, rows);
+          // Another catalog must have the song too, in case the first has no FLAC.
+          return (isAnswer || hasCompleteMatch(query, rows)) && provider.hasFallback(upstreamIdFromPublicId(top?.id ?? "") ?? "");
         };
         for (const [round, variant] of variants.entries()) {
           try {
-            const batch = round === 1 && bareTitle ? await bareTitle : provider instanceof PrimaryFallbackProvider
+            const batch = provider instanceof PrimaryFallbackProvider
               ? // Muzo has a small daily quota, so only the full query is sent to it.
               await provider.searchCatalogs(variant, quality, atmos, {
                 useMuzo: round === 0,
+                alsoSearch: round === 0 ? bareTitle : undefined,
+                hurry: isEcho,
                 onEarlyRows,
-                // Two catalogs must agree on the song before slower ones are
-                // skipped, unless Muzo has used up all the time it gets.
-                isEnough: (rows, muzoIsLate) => partial = round === 0 && (muzoIsLate ? hasLikelyMatch(query, rows) : hasCompleteMatch(query, rows) &&
-                  provider.hasFallback(upstreamIdFromPublicId(publish(rows)[0]?.id ?? "") ?? "")),
+                isEnough: round === 0 ? (rows, muzoIsLate, ms) => partial = isEnough(rows, muzoIsLate, ms) : undefined,
                 onAllRows: rows => remember(publish(rows)),
               })
               : await provider.search(variant, quality, atmos);
@@ -252,10 +257,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
               found.push(track);
             }
           } catch (error) { failure = error; break; }
-          // A kanji-only artist needs a second catalog to agree. Kugou often has
-          // the same song only under the bare title, so that search is still made.
-          const needsSecondCatalog = hasNativeScript(query) && LATIN_ARTIST_TAIL.test(query) && !kanjiArtistAgreement(query, found);
-          if (hasStrongSearchMatch(query, found) && !needsSecondCatalog) break;
+          if (hasStrongSearchMatch(query, found)) break;
         }
         if (!answered) throw failure;
         const tracks = publish(found);

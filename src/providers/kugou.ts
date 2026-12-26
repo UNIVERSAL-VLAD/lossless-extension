@@ -1,9 +1,12 @@
+import { raceInStages, type Attempt } from './resolver-race.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const SEARCH_URL = 'https://mobiles.kugou.com/api/v3/search/song';
 const RESOLVER = 'https://yy.kxwa.top/lx/api/';
 const HAITANG_BASES = ['https://musicapi.haitangw.net/kgqq/kg.php', 'https://music.haitangw.cc/kgqq/kg.php'];
 const TIMEOUT_MS = 8500;
+const RESOLVER_PATIENCE_MS = 4000;
+const RESOLVER_DEADLINE_MS = 11_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -69,99 +72,89 @@ export class KugouProvider implements QobuzProvider {
     const expectedDuration = positiveNumber(durationPart);
     if (!/^[a-f0-9]{16,64}$/i.test(hash) || !/^[a-f0-9]{16,64}$/i.test(sqhash)) return null;
 
-    const resolveForHash = async (resourceHash: string): Promise<QobuzStream> => {
-      const attempts: Promise<QobuzStream>[] = [];
-      const startedAt = Date.now();
-      let won = false;
-      const run = (name: string, resolve: () => Promise<unknown>) => attempts.push((async () => {
-        const found = await resolve();
-        const audio = safeKugouUrl(found);
-        if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
-          throw new Error(name + '_NO_FLAC_URL');
-        const inspected = await inspectFlac(audio, expectedDuration);
-        if (!inspected) throw new Error(name + '_INVALID_FLAC');
-        if (!won) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kugou', resolver: name, ms: Date.now() - startedAt }));
-        won = true;
-        return {
-          url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
-          quality: 'LOSSLESS', manifest: 'none', encrypted: false,
-          sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
-        } as QobuzStream;
-      })());
-
-      const addCommon = (endpoint: URL, key: string) => {
-        endpoint.searchParams.set(key, resourceHash);
-        if (albumId) endpoint.searchParams.set('album_id', albumId);
-        if (albumAudioId) endpoint.searchParams.set('album_audio_id', albumAudioId);
+    const startedAt = Date.now();
+    const attempt = (name: string, resolve: (signal: AbortSignal) => Promise<unknown>): Attempt<QobuzStream> => async signal => {
+      const audio = safeKugouUrl(await resolve(signal));
+      if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
+        throw new Error(name + '_NO_FLAC_URL');
+      const inspected = await inspectFlac(audio, signal, expectedDuration);
+      if (!inspected) throw new Error(name + '_INVALID_FLAC');
+      if (!signal.aborted) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kugou', resolver: name, ms: Date.now() - startedAt }));
+      return {
+        url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
+        quality: 'LOSSLESS', manifest: 'none', encrypted: false,
+        sampleRate: inspected.sampleRate, bitDepth: inspected.bitDepth, bitrate: inspected.bitrate,
       };
-
-      for (const quality of ['flac24bit', 'flac']) run('kxwa', async () => {
-        const endpoint = new URL(RESOLVER);
-        endpoint.searchParams.set('source', 'kg');
-        addCommon(endpoint, 'songmid');
-        endpoint.searchParams.set('quality', quality);
-        const doc = await jsonDoc(endpoint, 'lx-music');
-        if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
-          throw new Error('kxwa_NOT_FLAC');
-        return resolverAudio(doc);
-      });
-      for (const base of HAITANG_BASES) for (const level of ['hires', 'lossless']) run('haitangw', async () => {
-        const endpoint = new URL(base);
-        endpoint.searchParams.set('type', 'json');
-        addCommon(endpoint, 'id');
-        endpoint.searchParams.set('level', level);
-        return resolverAudio(await jsonDoc(endpoint, browserUA()));
-      });
-      run('coco', async () => {
+    };
+    const addCommon = (endpoint: URL, key: string, resourceHash: string) => {
+      endpoint.searchParams.set(key, resourceHash);
+      if (albumId) endpoint.searchParams.set('album_id', albumId);
+      if (albumAudioId) endpoint.searchParams.set('album_audio_id', albumAudioId);
+    };
+    const kxwa = (resourceHash: string) => ['flac24bit', 'flac'].map(quality => attempt('kxwa', async signal => {
+      const endpoint = new URL(RESOLVER);
+      endpoint.searchParams.set('source', 'kg');
+      addCommon(endpoint, 'songmid', resourceHash);
+      endpoint.searchParams.set('quality', quality);
+      const doc = await jsonDoc(endpoint, 'lx-music', signal);
+      if (/^(mp3|aac|m4a|ogg|opus|kgm|mflac)/i.test(String(doc.format ?? doc.ext ?? doc.extname ?? '')))
+        throw new Error('kxwa_NOT_FLAC');
+      return resolverAudio(doc);
+    }));
+    const haitangw = (resourceHash: string) => HAITANG_BASES.flatMap(base => ['hires', 'lossless'].map(level => attempt('haitangw', async signal => {
+      const endpoint = new URL(base);
+      endpoint.searchParams.set('type', 'json');
+      addCommon(endpoint, 'id', resourceHash);
+      endpoint.searchParams.set('level', level);
+      return resolverAudio(await jsonDoc(endpoint, browserUA(), signal));
+    })));
+    const others = (resourceHash: string) => [
+      attempt('coco', async signal => {
         const endpoint = new URL('https://cocodownloader.markqq.com/api/url');
-        addCommon(endpoint, 'id');
+        addCommon(endpoint, 'id', resourceHash);
         endpoint.searchParams.set('hash', resourceHash);
         endpoint.searchParams.set('provider', 'kugou');
-        return resolverAudio(await jsonDoc(endpoint, browserUA()));
-      });
-      run('chksz', async () => {
+        return resolverAudio(await jsonDoc(endpoint, browserUA(), signal));
+      }),
+      attempt('chksz', async signal => {
         const endpoint = new URL('https://api.chksz.com/api/kugou_music');
-        addCommon(endpoint, 'id');
+        addCommon(endpoint, 'id', resourceHash);
         endpoint.searchParams.set('hash', resourceHash);
         endpoint.searchParams.set('size', 'master');
-        return resolverAudio(await jsonDoc(endpoint, browserUA()));
-      });
-      run('baka', async () => {
+        return resolverAudio(await jsonDoc(endpoint, browserUA(), signal));
+      }),
+      attempt('baka', async signal => {
         const endpoint = new URL('https://api.baka.plus/meting/');
         for (const [key, value] of Object.entries({ server: 'kugou', type: 'url', id: resourceHash, br: '2000' }))
           endpoint.searchParams.set(key, value);
         const response = await fetch(endpoint, {
-          headers: { 'user-agent': browserUA() }, redirect: 'manual', signal: AbortSignal.timeout(5500),
+          headers: { 'user-agent': browserUA() }, redirect: 'manual', signal: AbortSignal.any([signal, AbortSignal.timeout(5500)]),
         });
         await response.body?.cancel();
         const location = response.headers.get('location');
         if (!location) throw new Error('baka_NO_REDIRECT');
         return new URL(location, endpoint).toString();
-      });
+      }),
+    ];
 
-      return Promise.any(attempts);
-    };
-
+    // kxwa delivered every Kugou song in the logs, so it is asked alone at first.
+    // The public Kugou APIs accept the catalog hash and select the FLAC rendition
+    // by quality. sqhash is the actual lossless-file hash and is tried only as a
+    // compatibility fallback for resolvers using that form.
+    const groups = [kxwa(hash), haitangw(hash), others(hash)];
+    if (sqhash !== hash) groups.push([...kxwa(sqhash), ...haitangw(sqhash)], others(sqhash));
     let stream: QobuzStream;
-    try {
-      // The public Kugou APIs accept the catalog hash and select the FLAC
-      // rendition by quality. sqhash is the actual lossless-file hash and is
-      // tried only as a compatibility fallback for resolvers using that form.
-      stream = await resolveForHash(hash);
-    } catch {
-      if (sqhash === hash) return null;
-      try { stream = await resolveForHash(sqhash); }
-      catch { return null; }
-    }
+    try { stream = await raceInStages(groups, RESOLVER_PATIENCE_MS, RESOLVER_DEADLINE_MS); }
+    catch { return null; }
     this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
     return stream;
   }
 }
 
-async function jsonDoc(endpoint: URL, userAgent: string): Promise<Row> {
+async function jsonDoc(endpoint: URL, userAgent: string, signal: AbortSignal): Promise<Row> {
   const response = await fetch(endpoint, {
     headers: { accept: 'application/json,*/*', 'user-agent': userAgent },
-    redirect: 'follow', signal: AbortSignal.timeout(5500),
+    redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(5500)]),
   });
   if (!response.ok) throw new Error('RESOLVER_HTTP_' + response.status);
   const body: unknown = await response.json().catch(() => null);
@@ -213,13 +206,13 @@ function isRecord(value: unknown): value is Row { return typeof value === 'objec
 function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
-async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL, signal: AbortSignal, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: {
       Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*',
       'user-agent': browserUA(), referer: 'https://www.kugou.com/', origin: 'https://www.kugou.com',
     },
-    redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
   });
   const finalUrl = new URL(response.url || url);
   if ((!response.ok && response.status !== 206) || !safeKugouUrl(finalUrl.toString())) {

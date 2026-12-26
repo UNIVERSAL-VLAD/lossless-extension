@@ -284,3 +284,66 @@ test("one catalog with the right song is enough once Muzo used up its time", asy
     assert.ok(Date.now() - began < 3500, String(Date.now() - began));
   });
 });
+
+const sakura = "オーバーライド Yoshida Yasei";
+/** Every catalog has the kanji-only song, and only bare titles find it on Kugou, as in the logs of 2026-12-26. */
+const kanjiSong = (delays: { muzo?: number; joox?: number; netease?: number }): Handler => async url => {
+  if (url.pathname.endsWith("/ytm/search")) { await wait(delays.muzo ?? 0); return Response.json({ sections: [] }); }
+  if (url.hostname === "music-api.gdstudio.xyz") { await wait(delays.joox ?? 0); return new Response("", { status: 429 }); }
+  if (url.hostname === "music.163.com") { await wait(delays.netease ?? 0); return Response.json({ result: { songs: [] } }); }
+  if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: [{ MUSICRID: "MUSIC_1", SONGNAME: "オーバーライド", ARTIST: "吉田夜世", DURATION: "138", FORMATS: "FLAC" }] });
+  if (url.hostname === "mobiles.kugou.com") return Response.json({ status: 1, data: { info: url.searchParams.get("keyword") !== "オーバーライド" ? [] : [
+    { hash: "a".repeat(32), sqhash: "b".repeat(32), songname: "オーバーライド", singername: "吉田夜世", duration: 138, sqfilesize: 1 }] } });
+  return new Response("", { status: 404 });
+};
+const timedSearch = async (query: string, env: object) => {
+  const began = Date.now();
+  const { tracks } = await (await worker.fetch(request("/search?q=" + encodeURIComponent(query)), env as any)).json() as { tracks: any[] };
+  return { ms: Date.now() - began, tracks };
+};
+
+test("a confirmed Japanese song does not wait for slow catalogs", async () => {
+  await withFetch(kanjiSong({ muzo: 300, joox: 3000, netease: 3000 }), async () => {
+    const { ms, tracks } = await timedSearch(sakura, { MUZO_API_KEY: "kanji-fast" });
+    assert.equal(tracks[0].artist, "Yoshida Yasei");
+    assert.ok(ms < 1000, String(ms));
+  });
+  await withFetch(kanjiSong({ muzo: 5000 }), async () => {
+    const { ms, tracks } = await timedSearch(sakura, { MUZO_API_KEY: "kanji-late-muzo" });
+    assert.equal(tracks[0].artist, "Yoshida Yasei");
+    assert.ok(ms < 3000, String(ms));
+  });
+});
+
+test("JOOX never holds back other results and rests after an error", async () => {
+  let asked = 0;
+  await withFetch(async (url, init) => {
+    if (url.hostname === "music-api.gdstudio.xyz") { asked++; await wait(1500); return new Response("", { status: 429 }); }
+    if (url.hostname === "search.kuwo.cn") return Response.json({ abslist: [{ MUSICRID: "MUSIC_1", SONGNAME: "Halo", ARTIST: "Other", DURATION: "200", FORMATS: "FLAC" }] });
+    return kanjiSong({})(url, init);
+  }, async () => {
+    const env = { MUZO_API_KEY: "joox-rest" };
+    assert.ok((await timedSearch("Halo", env)).ms < 1000);
+    await wait(1600);
+    await timedSearch("Halo Two", env);
+    assert.equal(asked, 1);
+  });
+});
+
+test("spare resolvers stay idle while the first ones work, and are cancelled after a win", async () => {
+  const { raceInStages } = await import("../src/providers/resolver-race.js");
+  const calls: string[] = [];
+  let cancelled = 0;
+  const attempt = (name: string, ms: number, ok = true) => async (signal: AbortSignal) => {
+    calls.push(name);
+    signal.addEventListener("abort", () => { cancelled++; });
+    await wait(ms);
+    if (!ok) throw new Error(name);
+    return name;
+  };
+  assert.equal(await raceInStages([[attempt("a", 10), attempt("b", 200)], [attempt("c", 0)]], 100, 1000), "a");
+  assert.deepEqual([calls.splice(0), cancelled], [["a", "b"], 2]);
+  assert.equal(await raceInStages([[attempt("a", 0, false)], [attempt("c", 0)]], 5000, 9000), "c", "a failure does not wait");
+  assert.equal(await raceInStages([[attempt("a", 300)], [attempt("c", 0)]], 50, 1000), "c", "silence is not waited out");
+  await assert.rejects(raceInStages([[attempt("a", 500)]], 50, 100));
+});

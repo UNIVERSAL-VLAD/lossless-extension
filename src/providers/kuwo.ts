@@ -1,11 +1,15 @@
+import { raceInStages, type Attempt } from './resolver-race.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const SEARCH_URL = 'https://search.kuwo.cn/r.s';
 const RESOLVERS = [
-  { name: 'kxwa', base: 'https://yy.kxwa.top/lx/api/', kind: 'kxwa' },
   { name: 'haitangw', base: 'https://musicapi.haitangw.net/music/kw.php', kind: 'json' },
   { name: 'nxinxz', base: 'https://music.nxinxz.com/kw.php', kind: 'json' },
+  // Rarely has Kuwo songs as FLAC, so it is asked when the others are slow or fail.
+  { name: 'kxwa', base: 'https://yy.kxwa.top/lx/api/', kind: 'kxwa' },
 ] as const;
+const RESOLVER_PATIENCE_MS = 2500;
+const RESOLVER_DEADLINE_MS = 9000;
 const TIMEOUT_MS = 8500;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
@@ -69,8 +73,7 @@ export class KuwoProvider implements QobuzProvider {
 
     // Race independent resolvers. A slow or dead mirror must not block the others.
     const startedAt = Date.now();
-    let won = false;
-    const attempts = RESOLVERS.map(async resolver => {
+    const resolve = async (resolver: typeof RESOLVERS[number], signal: AbortSignal) => {
       const endpoint = new URL(resolver.base);
       if (resolver.kind === 'kxwa') {
         endpoint.searchParams.set('source', 'kw');
@@ -84,7 +87,7 @@ export class KuwoProvider implements QobuzProvider {
       const response = await fetch(endpoint, {
         headers: { accept: 'application/json,text/plain,*/*', 'user-agent': resolver.kind === 'kxwa' ? 'lx-music' : browserUA() },
         redirect: 'follow',
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
       });
       if (!response.ok) throw new Error(resolver.name + '_HTTP_' + response.status);
       const body: unknown = await response.json().catch(() => null);
@@ -93,20 +96,19 @@ export class KuwoProvider implements QobuzProvider {
       const audio = safeAudioUrl(doc.url, isKuwoAudioHost);
       if (!audio || /\.(mp3|m4a|aac|ogg|opus|kwm)(?:$|\?)/i.test(audio.pathname + audio.search))
         throw new Error(resolver.name + '_NOT_FLAC');
-      const inspected = await inspectFlac(audio, expectedDuration);
+      const inspected = await inspectFlac(audio, signal, expectedDuration);
       if (!inspected) throw new Error(resolver.name + '_INVALID_FLAC');
-      if (!won) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kuwo', resolver: resolver.name, ms: Date.now() - startedAt }));
-      won = true;
+      if (!signal.aborted) console.log(JSON.stringify({ level: 'info', code: 'RESOLVER_TIMING', provider: 'kuwo', resolver: resolver.name, ms: Date.now() - startedAt }));
       return inspected;
-    });
+    };
+    // Log why a resolver failed, by name and error code only: never a URL or key.
+    const attempts = RESOLVERS.map((resolver): Attempt<Awaited<ReturnType<typeof resolve>>> => signal => resolve(resolver, signal).catch(error => {
+      const code = error instanceof Error && /^[A-Za-z0-9_]{1,60}$/.test(error.message) ? error.message : (error instanceof Error ? error.name : 'UNKNOWN');
+      if (!signal.aborted) console.warn(JSON.stringify({ level: 'warn', code: 'KUWO_RESOLVER_FAILED', resolver: resolver.name, reason: code }));
+      throw error;
+    }));
     try {
-      // Log why each resolver failed, by name and error code only: never a URL or key.
-      const reasons = attempts.map((attempt, index) => attempt.catch(error => {
-        const code = error instanceof Error && /^[A-Za-z0-9_]{1,60}$/.test(error.message) ? error.message : (error instanceof Error ? error.name : 'UNKNOWN');
-        console.warn(JSON.stringify({ level: 'warn', code: 'KUWO_RESOLVER_FAILED', resolver: RESOLVERS[index]!.name, reason: code.slice(0, 60) }));
-        throw error;
-      }));
-      const inspected = await Promise.any(reasons);
+      const inspected = await raceInStages([attempts.slice(0, 2), attempts.slice(2)], RESOLVER_PATIENCE_MS, RESOLVER_DEADLINE_MS);
       return {
         url: inspected.url, format: 'flac', codec: 'flac', container: 'flac',
         quality: 'LOSSLESS', manifest: 'none', encrypted: false,
@@ -180,10 +182,10 @@ function browserUA(): string {
   return 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0.0.0 Safari/537.36';
 }
 
-async function inspectFlac(url: URL, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
+async function inspectFlac(url: URL, signal: AbortSignal, expectedDuration?: number): Promise<{ url: string; sampleRate: number; bitDepth: number; bitrate?: number } | null> {
   const response = await fetch(url, {
     headers: { Range: 'bytes=0-41', accept: 'audio/*,application/octet-stream,*/*' },
-    redirect: 'follow', signal: AbortSignal.timeout(TIMEOUT_MS),
+    redirect: 'follow', signal: AbortSignal.any([signal, AbortSignal.timeout(TIMEOUT_MS)]),
   });
   const finalUrl = new URL(response.url || url);
   if ((!response.ok && response.status !== 206) || !isKuwoAudioHost(finalUrl.hostname)) {
