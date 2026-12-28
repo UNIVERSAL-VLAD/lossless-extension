@@ -87,7 +87,7 @@ export class KuwoProvider implements QobuzProvider {
       const response = await fetch(endpoint, {
         headers: { accept: 'application/json,text/plain,*/*', 'user-agent': resolver.kind === 'kxwa' ? 'lx-music' : browserUA() },
         redirect: 'follow',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(6000)]),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(resolver.kind === 'kxwa' ? 2500 : 6000)]),
       });
       if (!response.ok) throw new Error(resolver.name + '_HTTP_' + response.status);
       const body: unknown = await response.json().catch(() => null);

@@ -19,6 +19,8 @@ const HEDGE_DELAY_MS = 500;
 // once. A Muzo answer that is already known still comes before it.
 const MUZO_HEAD_START_MS = 100;
 const MAX_COMPETING = 3;
+// Copies one search may resolve in advance.
+const MAX_PREPARED = 4;
 // Echo gives up on a silent request after 10 seconds.
 const PLAYBACK_DEADLINE_MS = 9000;
 // How long a browser search with a certain match waits for catalogs that could
@@ -37,9 +39,10 @@ const JOOX_PAUSE_MS = 10 * 60_000;
 const READY_STREAM_TTL_MS = 8 * 60_000;
 // A copy without a playable stream goes to the end of the line for a while.
 const FAILURE_TTL_MS = 5 * 60_000;
-// How long a playback may wait for a Muzo search that is still running.
+// How long a playback may wait for a search that is still running.
 const LATE_SEARCH_MS = 8000;
 const LATE_POLL_MS = 250;
+const MAX_LATE_COPIES = 4;
 // The search often runs on another instance, which shares the copy it prepares.
 // A playback looks for it at these moments; every look counts as a subrequest.
 const READY_CHECKS_MS = [300, 700, 1100, 1600, 2200];
@@ -70,7 +73,7 @@ export type TrackPayload = {
   fallbacks?: Array<Omit<TrackPayload, 'fallbacks'>>;
 };
 
-type MuzoCopy = Omit<TrackPayload, 'fallbacks'> | null;
+type Copy = Omit<TrackPayload, 'fallbacks'>;
 
 /**
  * Root search index aggregates results from Muzo, Kuwo, Kugou, NetEase, and JOOX.
@@ -83,7 +86,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
   private readonly kugou: KugouProvider;
   private readonly readyStreams = new TtlCache<QobuzStream>(READY_STREAM_TTL_MS);
   private readonly recentFailures = new TtlCache<true>(FAILURE_TTL_MS);
-  private readonly lateMuzo = new TtlCache<Promise<MuzoCopy>>(READY_STREAM_TTL_MS);
+  private readonly lateCopies = new TtlCache<Promise<Copy[]>>(READY_STREAM_TTL_MS);
   // A run that belongs to a finished request may never answer, so do not wait long for it.
   private readonly resolving = new SingleFlight<QobuzStream | null>(4000);
   private jooxPausedUntil = 0;
@@ -124,13 +127,15 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     let finish: (enough: boolean) => void = () => undefined;
     const enough = new Promise<boolean>(resolve => { finish = resolve; });
     let settled = false;
-    const evaluate = () => {
-      if (settled || !isEnough || (!hurry && elapsed() < BROWSER_PATIENCE_MS)) return;
+    // A timer may fire a millisecond early by the clock, so it states the time it stands for.
+    const evaluate = (due = 0) => {
+      const now = Math.max(due, elapsed());
+      if (settled || !isEnough || (!hurry && now < BROWSER_PATIENCE_MS)) return;
       const muzoPending = useMuzo && timings.muzo === undefined;
-      const muzoIsLate = muzoPending && elapsed() >= MUZO_PATIENCE_MS;
+      const muzoIsLate = muzoPending && now >= MUZO_PATIENCE_MS;
       if (muzoPending && !muzoIsLate && !hurry) return;
       const found = collected();
-      if (found.length && isEnough(found, muzoIsLate, elapsed())) { settled = true; finish(true); }
+      if (found.length && isEnough(found, muzoIsLate, now)) { settled = true; finish(true); }
     };
     const run = async (job: string, source: Source, search: () => Promise<QobuzTrack[]>) => {
       try { rows.set(job, (await search()).map(track => this.wrapTrack(track, source, []))); }
@@ -170,7 +175,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     keepAlive(all);
 
     if (isEnough) for (const ms of [BROWSER_PATIENCE_MS, MUZO_PATIENCE_MS, FOUND_DEADLINE_MS, LIKELY_DEADLINE_MS])
-      until(ms).then(evaluate).catch(() => undefined);
+      until(ms).then(() => evaluate(ms)).catch(() => undefined);
     // JOOX matters only when nothing else has the song.
     const done = main.then(async () => {
       if (collected().length) await Promise.race([joox, new Promise(resolve => setTimeout(resolve, JOOX_GRACE_MS))]);
@@ -260,52 +265,54 @@ export class PrimaryFallbackProvider implements QobuzProvider {
    * Resolve a result Echo is about to ask for. Muzo is left out because every
    * lookup there costs a credit, and Echo does not play everything it finds.
    */
-  prepare(trackId: string): void {
+  prepare(trackId: string, started = new Set<string>()): void {
     const payload = this.decodeTrack(trackId);
-    const candidates = payload ? freeCandidates(payload) : [];
+    // One search calls this as rows come in. Asking for the same copy again, or for
+    // one more song each time, only overloads the resolvers.
+    const candidates = (payload ? freeCandidates(payload) : []).filter(candidate =>
+      !started.has(streamKey(candidate)) && started.size < MAX_PREPARED && !!started.add(streamKey(candidate)));
     if (candidates.length) keepAlive(this.firstStream(candidates, 'LOSSLESS', 'auto', true));
   }
 
   /**
-   * The search answered before Muzo did. Remember which song that was, so that
-   * a playback whose other sources all fail can still use Muzo's copy.
+   * The search answered before every catalog did. Remember which song that was,
+   * so that a playback whose sources all fail can still use the late copies.
    */
-  expectMuzo(trackId: string, rest: Promise<string[]>): void {
+  expectMore(trackId: string, rest: Promise<string[]>): void {
     const payload = this.decodeTrack(trackId);
-    const copies = payload ? [payload, ...(payload.fallbacks ?? [])] : [];
-    if (!copies.length || copies.some(copy => copy.source === 'muzo')) return;
-    const keys = copies.map(streamKey);
-    const found = rest.then((ids): MuzoCopy => {
+    if (!payload) return;
+    const keys = [payload, ...(payload.fallbacks ?? [])].map(streamKey);
+    const found = rest.then(ids => {
+      const copies = new Map<string, Copy>();
       for (const id of ids) {
         const track = this.decodeTrack(id);
         const linked = track ? [track, ...(track.fallbacks ?? [])] : [];
-        const muzo = linked.find(copy => copy.source === 'muzo');
-        if (!muzo || !linked.some(copy => keys.includes(streamKey(copy)))) continue;
-        const { fallbacks: _nested, ...copy } = muzo as TrackPayload;
-        return copy;
+        if (!linked.some(copy => keys.includes(streamKey(copy)))) continue;
+        for (const { fallbacks: _nested, ...copy } of linked as TrackPayload[])
+          if (!keys.includes(streamKey(copy))) copies.set(streamKey(copy), copy);
       }
-      return null;
+      return [...copies.values()].slice(0, MAX_LATE_COPIES);
     });
     for (const key of keys) {
-      this.lateMuzo.set(key, found);
+      this.lateCopies.set(key, found);
       // Another instance may serve the playback, so it is told to wait too.
-      writeShared('late-muzo:' + key, { searching: true }, LATE_SEARCH_MS);
+      writeShared('late:' + key, { searching: true }, LATE_SEARCH_MS);
     }
-    keepAlive(found.then(muzo => {
-      for (const key of keys) writeShared('late-muzo:' + key, { muzo }, READY_STREAM_TTL_MS);
+    keepAlive(found.then(copies => {
+      for (const key of keys) writeShared('late:' + key, { copies }, READY_STREAM_TTL_MS);
     }));
   }
 
-  private async findLateMuzo(copy: Omit<TrackPayload, 'fallbacks'>): Promise<MuzoCopy> {
+  private async findLateCopies(copy: Copy): Promise<Copy[]> {
     const key = streamKey(copy);
-    const pending = this.lateMuzo.get(key);
+    const pending = this.lateCopies.get(key);
     if (pending) return pending;
     for (let waited = 0; waited < LATE_SEARCH_MS; waited += LATE_POLL_MS) {
-      const shared = await readShared<{ searching?: boolean; muzo?: MuzoCopy }>('late-muzo:' + key);
-      if (!shared?.searching) return shared?.muzo ?? null;
+      const shared = await readShared<{ searching?: boolean; copies?: Copy[] }>('late:' + key);
+      if (!shared?.searching) return shared?.copies ?? [];
       await new Promise(resolve => setTimeout(resolve, LATE_POLL_MS));
     }
-    return null;
+    return [];
   }
 
   /** The first candidate that delivers a verified stream. Each is the same recording. */
@@ -329,7 +336,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
       const failed = (candidate: Omit<TrackPayload, 'fallbacks'>) => Number(!!this.recentFailures.get(streamKey(candidate)));
       candidates.sort((a, b) => failed(a) - failed(b));
     }
-    let next = 0, running = 0, finished = false, askedLateMuzo = false;
+    let next = 0, running = 0, finished = false, askedLate = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let readyChecks: Array<ReturnType<typeof setTimeout>> = [];
@@ -345,12 +352,12 @@ export class PrimaryFallbackProvider implements QobuzProvider {
         resolve(result);
       };
       const runDry = () => {
-        if (!lossless || prepared || askedLateMuzo || candidates.some(candidate => candidate.source === 'muzo')) return finish(null);
-        askedLateMuzo = true;
-        this.findLateMuzo(candidates[0]!).catch(() => null).then(muzo => {
+        if (!lossless || prepared || askedLate) return finish(null);
+        askedLate = true;
+        this.findLateCopies(candidates[0]!).catch(() => []).then(copies => {
           if (finished) return;
-          if (!muzo) return finish(null);
-          candidates.push(muzo);
+          const tried = new Set(candidates.map(streamKey));
+          candidates.push(...copies.filter(copy => !tried.has(streamKey(copy))));
           startNext();
         });
       };
