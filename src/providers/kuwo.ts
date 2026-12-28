@@ -9,7 +9,7 @@ const RESOLVERS = [
   { name: 'kxwa', base: 'https://yy.kxwa.top/lx/api/', kind: 'kxwa' },
 ] as const;
 const RESOLVER_PATIENCE_MS = 2500;
-const RESOLVER_DEADLINE_MS = 9000;
+const RESOLVER_DEADLINE_MS = 8000;
 const TIMEOUT_MS = 8500;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 

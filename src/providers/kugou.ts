@@ -6,7 +6,7 @@ const RESOLVER = 'https://yy.kxwa.top/lx/api/';
 const HAITANG_BASES = ['https://musicapi.haitangw.net/kgqq/kg.php', 'https://music.haitangw.cc/kgqq/kg.php'];
 const TIMEOUT_MS = 8500;
 const RESOLVER_PATIENCE_MS = 4000;
-const RESOLVER_DEADLINE_MS = 11_000;
+const RESOLVER_DEADLINE_MS = 8500;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;

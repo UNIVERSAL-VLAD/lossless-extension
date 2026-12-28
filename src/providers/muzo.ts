@@ -3,7 +3,16 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 
 const ROOT = 'https://data.kouzu.in/api/v1';
 const QUOTA_PAUSE_MS = 10 * 60_000;
+// After two failures in a row Muzo rests this long, and twice as long after each further one.
+// The first request after a pause finds out whether it is back.
+const OUTAGE_PAUSE_MS = 2 * 60_000;
+const MAX_OUTAGE_PAUSE_MS = 30 * 60_000;
+const PAUSE_KEY = 'muzo-pause';
+const TIMEOUT_MS = 8000;
 const RESOLVED_TTL_MS = 6 * 60 * 60_000;
+// Muzo lists many songs it has no FLAC for. Asking again costs a credit and time.
+const MISSING_TTL_MS = 6 * 60 * 60_000;
+const BAD_LINK_TTL_MS = 60 * 60_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -12,7 +21,8 @@ type LosslessLookup = { format?: unknown; url?: unknown; urls?: unknown };
 export class MuzoProvider implements QobuzProvider {
   private readonly resolvedFlac = new Map<string, { url: string; expiresAt: number }>();
 
-  private quotaPausedUntil = 0;
+  private readonly missingFlac = new Map<string, number>();
+  private pause = { until: 0, failures: 0 };
 
   constructor(private readonly apiKey?: string) {}
 
@@ -20,8 +30,13 @@ export class MuzoProvider implements QobuzProvider {
     const url = new URL(ROOT + '/ytm/search');
     url.searchParams.set('q', query);
     url.searchParams.set('filter', 'all');
-    const body = await this.request(url);
-    if (!isRecord(body) || !Array.isArray(body.sections)) throw new Error('MUZO_SEARCH_INVALID_RESPONSE');
+    const response = await this.request(url);
+    const body: unknown = response.ok ? await response.json().catch(() => null) : null;
+    if (!isRecord(body) || !Array.isArray(body.sections)) {
+      this.rest(response.status);
+      throw new Error(response.ok ? 'MUZO_SEARCH_INVALID_RESPONSE' : 'MUZO_API_HTTP_' + response.status);
+    }
+    this.recovered();
     const rows: Row[] = [];
     if (isRecord(body.topResult) && body.topResult.type === 'song') rows.push(body.topResult);
     for (const section of body.sections) {
@@ -117,30 +132,34 @@ export class MuzoProvider implements QobuzProvider {
 
     // Another Worker instance may have paid for this lookup already. The link is
     // probed again, so an expired one costs a lookup and never a failed song.
-    const shared = renew ? undefined : await readShared<{ url: string; expiresAt: number }>('muzo-flac:' + id);
+    if (!renew && (this.missingFlac.get(id) ?? 0) > Date.now()) return null;
+    const [shared, missing] = renew ? [] : await Promise.all([
+      readShared<{ url: string; expiresAt: number }>('muzo-flac:' + id), readShared<{ expiresAt: number }>('muzo-missing:' + id)]);
     if (shared && shared.expiresAt > Date.now() && URL.canParse(shared.url) && isSafeCdnUrl(new URL(shared.url)) &&
         await this.probeFlac(new URL(shared.url)).catch(() => false)) {
       this.resolvedFlac.set(id, shared);
       return shared.url;
     }
 
-    if (this.quotaPausedUntil > Date.now()) return this.unavailable(id, 'quota paused');
+    if (missing && missing.expiresAt > Date.now()) {
+      this.missingFlac.set(id, missing.expiresAt);
+      return null;
+    }
     const startedAt = Date.now();
     const endpoint = new URL(ROOT + '/stream/lossless');
     endpoint.searchParams.set('id', id);
-    const response = await fetch(endpoint, {
-      headers: { 'X-API-Key': this.key(), accept: 'application/json' },
-      signal: AbortSignal.timeout(12000),
-    });
-    if (!response.ok) {
-      if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
-      await response.body?.cancel();
+    const response = await this.request(endpoint).catch((error: Error) => error);
+    if (response instanceof Error) return this.unavailable(id, response.message);
+    // A 404 means that this song has no FLAC. Anything else is trouble at Muzo.
+    if (response.status === 404) return this.unavailable(id, 'HTTP 404', MISSING_TTL_MS);
+    const body = response.ok ? await response.json().catch(() => null) as LosslessLookup | null : null;
+    if (!body) {
+      this.rest(response.status);
       return this.unavailable(id, 'HTTP ' + response.status);
     }
-
-    const body = await response.json() as LosslessLookup;
+    this.recovered();
     const lookupMs = Date.now() - startedAt;
-    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format));
+    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format), MISSING_TTL_MS);
     const candidates = [
       ...(Array.isArray(body.urls) ? body.urls : []),
       body.url,
@@ -161,11 +180,16 @@ export class MuzoProvider implements QobuzProvider {
         return value;
       }
     }
-    return this.unavailable(id, 'no link returned FLAC data');
+    return this.unavailable(id, 'no link returned FLAC data', BAD_LINK_TTL_MS);
   }
 
   /** Muzo lists songs it has no FLAC for, so record why one could not be played. */
-  private unavailable(id: string, reason: string): null {
+  private unavailable(id: string, reason: string, rememberMs = 0): null {
+    if (rememberMs) {
+      if (this.missingFlac.size >= 1000) this.missingFlac.clear();
+      this.missingFlac.set(id, Date.now() + rememberMs);
+      writeShared('muzo-missing:' + id, { expiresAt: Date.now() + rememberMs }, rememberMs);
+    }
     console.warn(JSON.stringify({ level: 'warn', code: 'MUZO_FLAC_UNAVAILABLE', id, reason }));
     return null;
   }
@@ -214,17 +238,36 @@ export class MuzoProvider implements QobuzProvider {
     if (!this.apiKey?.trim()) throw new Error('MUZO_API_KEY_MISSING');
     return this.apiKey.trim();
   }
-  private async request(url: URL): Promise<unknown> {
-    if (this.quotaPausedUntil > Date.now()) throw new Error('MUZO_QUOTA_PAUSED');
-    const response = await fetch(url, { headers: { 'X-API-Key': this.key(), accept: 'application/json' },
-      signal: AbortSignal.timeout(12000) });
-    if (!response.ok) {
-      // Out of quota: stop asking for a while instead of repeating refused calls.
-      if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
-      await response.body?.cancel();
-      throw new Error('MUZO_API_HTTP_' + response.status);
+  /** Every API call, unless Muzo is out of quota or down. All instances share the pause. */
+  private async request(url: URL): Promise<Response> {
+    const headers = { 'X-API-Key': this.key(), accept: 'application/json' };
+    if (this.pause.until <= Date.now()) {
+      const shared = await readShared<{ until: number; failures: number }>(PAUSE_KEY);
+      if (shared && (shared.until > this.pause.until || shared.failures > this.pause.failures)) this.pause = shared;
     }
-    return response.json();
+    if (this.pause.until > Date.now()) throw new Error('MUZO_PAUSED');
+    let response: Response;
+    try { response = await fetch(url, { headers, signal: AbortSignal.timeout(TIMEOUT_MS) }); }
+    catch (error) { this.rest(); throw error; }
+    if (!response.ok) await response.body?.cancel();
+    return response;
+  }
+
+  private recovered(): void {
+    if (!this.pause.failures) return;
+    this.pause = { until: 0, failures: 0 };
+    writeShared(PAUSE_KEY, this.pause, 2 * MAX_OUTAGE_PAUSE_MS);
+  }
+
+  /** Stop asking for a while, so that songs do not wait for a Muzo that cannot answer. */
+  private rest(status?: number): void {
+    const failures = this.pause.failures + 1;
+    // A single failure may be a hiccup.
+    const ms = status === 429 ? QUOTA_PAUSE_MS : failures < 2 ? 0 : Math.min(OUTAGE_PAUSE_MS * 2 ** (failures - 2), MAX_OUTAGE_PAUSE_MS);
+    this.pause = { until: Date.now() + ms, failures };
+    // Kept longer than the pause itself, so that the next failure is counted on top.
+    writeShared(PAUSE_KEY, this.pause, 2 * MAX_OUTAGE_PAUSE_MS);
+    console.warn(JSON.stringify({ level: 'warn', code: 'MUZO_RESTING', seconds: ms / 1000, failures, status: status ?? null }));
   }
 }
 

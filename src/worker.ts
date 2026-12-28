@@ -22,7 +22,8 @@ type VersionMetadata = { id?: string };
 // Players keep requesting ranges for as long as the song plays or stays paused.
 const AUDIO_TICKET_TTL_MS = 2 * 60 * 60_000;
 const MAX_ROOT_RESULTS = 10;
-const SHARED_SEARCH_TTL_MS = 60 * 60_000;
+const SHARED_SEARCH_TTL_MS = 24 * 60 * 60_000;
+const SHARED_SEARCH_WITHOUT_MUZO_TTL_MS = 60 * 60_000;
 
 function createAudioTicket(url: string, format: string, trackId: string, secret: string): string {
   const payload = Buffer.from(JSON.stringify({ url, format, trackId, expiresAt: Date.now() + AUDIO_TICKET_TTL_MS })).toString("base64url");
@@ -191,6 +192,8 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           searchCache.set(key, shared);
           return shared;
         }
+        const startedAt = Date.now();
+        let published: { rows: string; tracks: PublicTrack[] } | undefined;
         // Keep catalog search independent from playback resolution. A
         // temporary resolver outage must not remove a valid catalog result;
         // /stream reports playback availability when Echo actually requests it.
@@ -198,22 +201,30 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // tracks in the same order. Variants run one at a time and stop as soon
         // as the requested title itself is found.
         const publish = (rows: QobuzTrack[]): PublicTrack[] => {
+          // Preparing and answering look at the same rows, and ranking them is the costly part.
+          const known = rows.map(row => row.upstreamId).join();
+          if (published?.rows === known) return published.tracks;
           let relevant = filterRelevantSearchResults(query, rows);
           if (provider instanceof PrimaryFallbackProvider)
             relevant = provider.linkFallbacks(withRequestedMetadata(query, relevant), query, MAX_ROOT_RESULTS);
-          return relevant.flatMap(track => {
+          const tracks = relevant.flatMap(track => {
             try { return [normalizeTrack(track)]; } catch { return []; }
           });
+          published = { rows: known, tracks };
+          return tracks;
         };
         const remember = (tracks: PublicTrack[]) => {
           if (!tracks.length) return;
           searchCache.set(key, tracks);
-          // A list without Muzo or without any alternative may come from an
-          // outage, so it is retried as soon as it was before.
-          const complete = tracks.some(track => track.provider === "Muzo") && tracks.some(track => track.provider !== "Muzo");
-          writeShared(sharedKey, tracks, provider instanceof PrimaryFallbackProvider && complete ? SHARED_SEARCH_TTL_MS : config.cacheTtlMs);
+          // Catalog IDs stay valid, unlike stream links. A list without Muzo or without
+          // any alternative may come from an outage, so it is retried sooner.
+          const providers = new Set(tracks.map(track => track.provider));
+          writeShared(sharedKey, tracks, !(provider instanceof PrimaryFallbackProvider) || providers.size < 2 ? config.cacheTtlMs
+            : providers.has("Muzo") ? SHARED_SEARCH_TTL_MS : SHARED_SEARCH_WITHOUT_MUZO_TTL_MS);
         };
         let partial = false;
+        let tellRest: (tracks: PublicTrack[]) => void = () => undefined;
+        const rest = new Promise<PublicTrack[]>(resolve => { tellRest = resolve; });
         const seen = new Set<string>();
         const found: QobuzTrack[] = [];
         let failure: unknown;
@@ -246,7 +257,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
                 hurry: isEcho,
                 onEarlyRows,
                 isEnough: round === 0 ? (rows, muzoIsLate, ms) => partial = isEnough(rows, muzoIsLate, ms) : undefined,
-                onAllRows: rows => remember(publish(rows)),
+                onAllRows: rows => { const all = publish(rows); remember(all); tellRest(all); },
               })
               : await provider.search(variant, quality, atmos);
             answered = true;
@@ -263,6 +274,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         const tracks = publish(found);
         // The rest of a partial list is remembered once every catalog is done.
         if (!partial) remember(tracks);
+        else if (provider instanceof PrimaryFallbackProvider)
+          provider.expectMuzo(upstreamIdFromPublicId(tracks[0]?.id ?? "") ?? "", rest.then(all => all.map(track => upstreamIdFromPublicId(track.id) ?? "")));
+        // What Echo waited for. SEARCH_TIMING also covers the catalogs that finish later.
+        if (provider instanceof PrimaryFallbackProvider)
+          console.log(JSON.stringify({ level: "info", code: "SEARCH_REPLY", ms: Date.now() - startedAt, early: partial, first: tracks[0]?.provider ?? null }));
         return tracks;
       };
       try {
