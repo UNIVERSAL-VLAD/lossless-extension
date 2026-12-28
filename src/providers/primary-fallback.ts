@@ -40,6 +40,9 @@ const FAILURE_TTL_MS = 5 * 60_000;
 // How long a playback may wait for a Muzo search that is still running.
 const LATE_SEARCH_MS = 8000;
 const LATE_POLL_MS = 250;
+// The search often runs on another instance, which shares the copy it prepares.
+// A playback looks for it at these moments; every look counts as a subrequest.
+const READY_CHECKS_MS = [300, 700, 1100, 1600, 2200];
 const ALL_SOURCES = ['muzo', 'kuwo', 'kugou', 'netease', 'joox'] as const;
 type Source = typeof ALL_SOURCES[number];
 
@@ -329,6 +332,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     let next = 0, running = 0, finished = false, askedLateMuzo = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
+    let readyChecks: Array<ReturnType<typeof setTimeout>> = [];
 
     return new Promise(resolve => {
       const finish = (result: { stream: QobuzStream; upstreamId: string } | null) => {
@@ -336,6 +340,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
         finished = true;
         clearTimeout(hedge);
         clearTimeout(deadline);
+        for (const check of readyChecks) clearTimeout(check);
         log();
         resolve(result);
       };
@@ -373,7 +378,17 @@ export class PrimaryFallbackProvider implements QobuzProvider {
           hedge = setTimeout(startNext, prepared || this.resolving.has(streamKey(following)) ? 0
             : candidate.source === 'muzo' ? MUZO_HEAD_START_MS : HEDGE_DELAY_MS);
       };
-      if (lossless && !prepared) deadline = setTimeout(() => finish(null), PLAYBACK_DEADLINE_MS);
+      if (lossless && !prepared) {
+        deadline = setTimeout(() => finish(null), PLAYBACK_DEADLINE_MS);
+        const free = candidates.filter(candidate => candidate.source !== 'muzo').slice(0, MAX_COMPETING);
+        readyChecks = READY_CHECKS_MS.map(ms => setTimeout(() => {
+          for (const candidate of free) this.readyStream(candidate).then(stream => {
+            if (!stream || finished) return;
+            attempts.push({ source: candidate.source, ms: Date.now() - startedAt, ok: true, ready: true });
+            finish({ stream, upstreamId: this.encodePayload(candidate) });
+          }).catch(() => undefined);
+        }, ms));
+      }
       startNext();
     });
   }

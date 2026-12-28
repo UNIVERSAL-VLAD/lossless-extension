@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.js";
 import { loadConfig } from "../src/config.js";
+import { runInRequest } from "../src/request-context.js";
 import { PrimaryFallbackProvider } from "../src/providers/primary-fallback.js";
 
 // Everything here runs against mocked catalogs. An unknown address answers 404.
@@ -89,4 +90,24 @@ test("a playback without any answer ends before Echo gives up on it", async t =>
   t.mock.timers.tick(200);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(result, null);
+});
+
+test("a copy that another instance is still preparing plays as soon as it is ready", async () => {
+  const stream = { url: "https://cdn.example/kuwo.flac", format: "flac", codec: "flac" };
+  const id = "primary1_" + Buffer.from(JSON.stringify({ source: "kuwo", id: "kuwo:1", title: "Halo", artist: "Beyoncé", duration: 200, fallbacks: [] })).toString("base64url");
+  const instance = (ms: number) => {
+    const provider = new PrimaryFallbackProvider(loadConfig({}));
+    (provider as any).kuwo = { getStream: async () => { await wait(ms); return stream; } };
+    return provider;
+  };
+  await mocked(async () => new Response("", { status: 404 }), async () => {
+    const context = { origin: "https://x.example", version: "test", execution: { waitUntil: () => undefined } };
+    await runInRequest(context, async () => {
+      instance(500).prepare(id);
+      const began = Date.now();
+      const played = await instance(3000).getStreamWithFallback(id, "LOSSLESS", "auto");
+      assert.equal(played?.stream.url, stream.url);
+      assert.ok(Date.now() - began < 1200, String(Date.now() - began));
+    });
+  });
 });
