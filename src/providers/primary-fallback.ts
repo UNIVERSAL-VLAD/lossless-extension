@@ -291,7 +291,13 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     // one more song each time, only overloads the resolvers.
     const candidates = (payload ? freeCandidates(payload) : []).filter(candidate =>
       !started.has(streamKey(candidate)) && started.size < MAX_PREPARED && !!started.add(streamKey(candidate)));
-    if (candidates.length) keepAlive(this.firstStream(candidates, 'LOSSLESS', 'auto', true));
+    if (!candidates.length) return;
+    // With another copy at hand, a Kugou that delivers nothing would only take connections.
+    const others = [payload!, ...(payload!.fallbacks ?? [])].some(copy => copy.source !== 'kugou');
+    keepAlive((async () => {
+      const usable = others && candidates.some(isKugou) && await this.kugou.isResting() ? candidates.filter(copy => !isKugou(copy)) : candidates;
+      if (usable.length) await this.firstStream(usable, 'LOSSLESS', 'auto', true);
+    })());
   }
 
   /**
@@ -335,13 +341,26 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     return [];
   }
 
+  /** NetEase refuses many searches at random, so a song it has may be missing. Ask once more. */
+  private async searchNeteaseAgain(copy: Copy, quality: Quality, atmos: string): Promise<Copy[]> {
+    const names = splitArtists(copy.artist);
+    const artist = names.find(name => !isSynthVoice(name)) ?? names[0];
+    // Without a name, another artist's song of the same title could be taken for this one.
+    if (!artist) return [];
+    const wanted = recordingKey({ ...copy, upstreamId: copy.id }, copy);
+    const rows = await this.searchCatalog('netease', coreTitle(copy.title) + ' ' + artist, quality, atmos);
+    const found = rows.filter(row => sameRecording(wanted, recordingKey(row, row))).slice(0, 1);
+    console.log(JSON.stringify({ level: 'info', code: 'NETEASE_SECOND_SEARCH', rows: rows.length, found: found.length }));
+    return found.map(row => this.toPayload(row, 'netease'));
+  }
+
   /** The first candidate that delivers a verified stream. Each is the same recording. */
   private async firstStream(listed: Array<Omit<TrackPayload, 'fallbacks'>>, quality: Quality, atmos: string, prepared = false): Promise<{ stream: QobuzStream; upstreamId: string } | null> {
     const startedAt = Date.now();
     const lossless = quality === 'LOSSLESS';
     const attempts: Array<{ source: string; ms: number; ok: boolean; ready?: boolean }> = [];
     const log = () => console.log(JSON.stringify({ level: 'info', code: 'STREAM_TIMING', prepared, ms: Date.now() - startedAt, attempts }));
-    const candidates = [...listed];
+    const candidates = [...listed], lastResort: Copy[] = [];
     if (lossless) {
       // A copy resolved during the search plays at once and saves a Muzo credit.
       const free = candidates.filter(candidate => candidate.source !== 'muzo');
@@ -355,6 +374,11 @@ export class PrimaryFallbackProvider implements QobuzProvider {
       // A copy that just failed is tried again only after the others.
       const failed = (candidate: Omit<TrackPayload, 'fallbacks'>) => Number(!!this.recentFailures.get(streamKey(candidate)));
       candidates.sort((a, b) => failed(a) - failed(b));
+      // Kugou waits until everything else was tried while its resolvers deliver nothing.
+      if (!prepared && candidates.some(isKugou) && !candidates.every(isKugou) && await this.kugou.isResting()) {
+        lastResort.push(...candidates.filter(isKugou));
+        candidates.splice(0, candidates.length, ...candidates.filter(copy => !isKugou(copy)));
+      }
     }
     let next = 0, running = 0, finished = false, askedLate = false, lateDone = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
@@ -375,11 +399,14 @@ export class PrimaryFallbackProvider implements QobuzProvider {
         if (!lossless || prepared || lateDone) { if (!running) finish(null); return; }
         if (askedLate) return;
         askedLate = true;
-        this.findLateCopies(candidates[0]!).catch(() => []).then(copies => {
+        const first = candidates[0]!;
+        this.findLateCopies(first).catch(() => []).then(async copies => {
+          if (!finished && ![...candidates, ...copies].some(copy => copy.source === 'netease'))
+            copies = [...copies, ...await this.searchNeteaseAgain(first, quality, atmos).catch(() => [])];
           if (finished) return;
           lateDone = true;
           const tried = new Set(candidates.map(streamKey));
-          candidates.push(...copies.filter(copy => !tried.has(streamKey(copy))));
+          candidates.push(...[...copies, ...lastResort].filter(copy => !tried.has(streamKey(copy))));
           startNext();
         });
       };
@@ -520,6 +547,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
 }
 
 
+const isKugou = (copy: Copy) => copy.source === 'kugou';
 const streamKey = (payload: Omit<TrackPayload, 'fallbacks'>) => 'stream:' + payload.source + ':' + payload.id;
 
 /** The result itself and its same-recording fallbacks, as far as they cost no credits. */

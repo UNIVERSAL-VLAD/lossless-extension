@@ -1,4 +1,5 @@
 import { raceInStages, type Attempt } from './resolver-race.js';
+import { readShared, writeShared } from '../shared-cache.js';
 import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.js';
 
 const SEARCH_URL = 'https://mobiles.kugou.com/api/v3/search/song';
@@ -7,6 +8,10 @@ const HAITANG_BASES = ['https://musicapi.haitangw.net/kgqq/kg.php', 'https://mus
 const TIMEOUT_MS = 8500;
 const RESOLVER_PATIENCE_MS = 2500;
 const RESOLVER_DEADLINE_MS = 8500;
+// After this many songs in a row without a stream, the resolvers are taken to be down.
+const MAX_FAILURES = 3;
+const REST_MS = 10 * 60_000;
+const REST_KEY = 'kugou-rest';
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -15,6 +20,8 @@ export class KugouProvider implements QobuzProvider {
   // The stream resolver can issue short-lived CDN URLs. Reuse the validated
   // URL between /stream and the subsequent Range requests from the player.
   private readonly streamCache = new Map<string, { stream: QobuzStream; expiresAt: number }>();
+  private outage = { until: 0, failures: 0 };
+
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     const url = SEARCH_URL + '?format=json&keyword=' + encodeURIComponent(query) + '&page=1&pagesize=30';
     const response = await fetch(url, {
@@ -54,6 +61,25 @@ export class KugouProvider implements QobuzProvider {
 
   /** Drop a remembered URL that the CDN no longer serves. */
   forget(trackId: string): void { this.streamCache.delete(trackId); }
+
+  /** While no resolver delivers, other sources go first. All instances share this. */
+  async isResting(): Promise<boolean> {
+    if (this.outage.until <= Date.now()) {
+      const shared = await readShared<{ until: number; failures: number }>(REST_KEY);
+      if (shared && (shared.until > this.outage.until || shared.failures > this.outage.failures)) this.outage = shared;
+    }
+    return this.outage.until > Date.now();
+  }
+
+  private report(delivered: boolean): void {
+    if (delivered && !this.outage.failures) return;
+    const failures = delivered ? 0 : this.outage.failures + 1;
+    const resting = failures >= MAX_FAILURES;
+    this.outage = { until: resting ? Date.now() + REST_MS : 0, failures };
+    // Kept longer than the rest itself, so that the next failure is counted on top.
+    writeShared(REST_KEY, this.outage, 2 * REST_MS);
+    if (resting) console.warn(JSON.stringify({ level: 'warn', code: 'KUGOU_RESTING', seconds: REST_MS / 1000, failures }));
+  }
 
   async getStream(trackId: string, _quality: Quality, _atmos: string): Promise<QobuzStream | null> {
     if (!trackId.startsWith('kugou:')) return null;
@@ -154,7 +180,8 @@ export class KugouProvider implements QobuzProvider {
     if (sqhash !== hash) groups.push([...kxwa(sqhash), ...haitangw(sqhash)], others(sqhash));
     let stream: QobuzStream;
     try { stream = await raceInStages(groups, RESOLVER_PATIENCE_MS, RESOLVER_DEADLINE_MS); }
-    catch { return null; }
+    catch { this.report(false); return null; }
+    this.report(true);
     this.streamCache.set(trackId, { stream, expiresAt: Date.now() + 8 * 60_000 });
     return stream;
   }
