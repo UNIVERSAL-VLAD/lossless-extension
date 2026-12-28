@@ -194,3 +194,31 @@ test("a timer that fires a millisecond early does not cost the next 1.5 seconds"
     assert.ok(now() - began < 3200, String(now() - began));
   });
 });
+
+test("a catalog that refuses a search is replaced by the rows it gave before, even after a deployment", async () => {
+  let refuse = false;
+  await mocked(async url => {
+    if (url.hostname === "music.163.com") return Response.json(refuse ? { code: -462 }
+      : { code: 200, result: { songs: [{ id: 5, name: "Halo", artists: [{ name: "Beyoncé" }], duration: 200000 }] } });
+    return new Response("", { status: 404 });
+  }, async () => {
+    const search = (version: string) => runInRequest({ origin: "https://x.example", version, execution: { waitUntil: () => undefined } },
+      () => new PrimaryFallbackProvider(loadConfig({})).searchCatalogs("Halo Beyonce", "LOSSLESS", "auto"));
+    assert.equal((await search("one")).length, 1);
+    refuse = true;
+    assert.equal((await search("two")).length, 1);
+  });
+});
+
+test("late copies are tried while the known ones hang", async () => {
+  const provider = new PrimaryFallbackProvider(loadConfig({}));
+  const item = (source: string, id = source + ":1") => ({ source, id, title: "Halo", artist: "Beyoncé", duration: 200 });
+  const id = (first: object, ...fallbacks: object[]) => "primary1_" + Buffer.from(JSON.stringify({ ...first, fallbacks })).toString("base64url");
+  for (const source of ["kuwo", "kugou"]) (provider as any)[source] = { getStream: () => new Promise(resolve => setTimeout(resolve, 5000, null)) };
+  (provider as any).netease = { getStream: async () => ({ url: "https://cdn.example/n.flac", format: "flac", codec: "flac" }) };
+  const early = id(item("kuwo"), item("kugou"));
+  provider.expectMore(early, Promise.resolve([id(item("kuwo"), item("kugou"), item("netease", "5"))]));
+  const began = Date.now();
+  assert.equal((await provider.getStreamWithFallback(early, "LOSSLESS", "auto"))?.stream.url, "https://cdn.example/n.flac");
+  assert.ok(Date.now() - began < 2600, String(Date.now() - began));
+});

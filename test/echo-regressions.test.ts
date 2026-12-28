@@ -341,8 +341,10 @@ test("without Muzo, a translated title and a kanji-only artist still give Echo a
     // The border between title and artist is unknown, so both hold the word between them.
     ["ネハン - Nehan Yamada Yunosuke", "ネハン - Nehan Yamada", "Yamada Yunosuke"],
   ] as const) {
-    const kuwo = [kuwoRow("ネハン", "雄之助"), { ...kuwoRow("ネハン", "別の人"), MUSICRID: "MUSIC_2" }];
-    const tracks = await searchRows(query, { kuwo, kugou: [kugouRow("ネハン", "雄之助")] });
+    // Both catalogs also list a song by ぺいぺい, whose reading is known to be another name.
+    const kuwo = [kuwoRow("ネハン", "雄之助&重音テトSV", 213), { ...kuwoRow("ネハン", "別の人"), MUSICRID: "MUSIC_2" }, { ...kuwoRow("ネハン", "ぺいぺい", 33), MUSICRID: "MUSIC_3" }];
+    const tracks = await searchRows(query, { kuwo, kugou: [kugouRow("ネハン", "雄之助、重音テトSV", 213),
+      { ...kugouRow("ネハン", "ぺいぺい", 33), hash: "c".repeat(32), sqhash: "d".repeat(32) }] });
     assert.deepEqual([tracks[0].title, tracks[0].artist], [title, artist], query);
     assert.deepEqual(named(tracks, "Kuwo").filter(row => row[1] === "別の人").length, 1, "another artist keeps their name");
     const alone = await searchRows(query, { kuwo });

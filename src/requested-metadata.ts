@@ -113,12 +113,14 @@ function kanjiArtistAgreement(text: string, tracks: QobuzTrack[]): (Request & { 
   if (!request) return undefined;
   const { title, artist, native } = request;
   const titleKey = normalizeTrackText(coreTitle(native));
+  const spans = nameSpans(text);
   const sources = new Map<string, Set<string>>();
   for (const track of tracks) {
     if (normalizeTrackText(coreTitle(track.title)) !== titleKey) continue;
     const name = splitArtists(track.artist).find(item => !isSynthVoice(item));
-    // Every kanji name counts as a rival, even one with a reading, so only one artist may qualify.
-    if (!name || !NATIVE.test(name)) continue;
+    // Every kanji name counts as a rival, so only one artist may qualify. A name in
+    // kana does not when its reading is nowhere in the query: "ぺいぺい" is not "Yunosuke".
+    if (!name || !NATIVE.test(name) || hasKnownReading(name) && !findRomanizedName(spans, name)) continue;
     const key = normalizeTrackText(name);
     sources.set(key, (sources.get(key) ?? new Set()).add(sourceOf(track)));
   }

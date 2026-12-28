@@ -43,6 +43,10 @@ const FAILURE_TTL_MS = 5 * 60_000;
 const LATE_SEARCH_MS = 8000;
 const LATE_POLL_MS = 250;
 const MAX_LATE_COPIES = 4;
+// How long the known copies may stay silent before the late ones are tried too.
+const LATE_COPIES_DELAY_MS = 1500;
+// Catalog rows stay valid. Keeping them helps when a catalog refuses the next search.
+const CATALOG_ROWS_TTL_MS = 7 * 24 * 60 * 60_000;
 // The search often runs on another instance, which shares the copy it prepares.
 // A playback looks for it at these moments; every look counts as a subrequest.
 const READY_CHECKS_MS = [300, 700, 1100, 1600, 2200];
@@ -151,13 +155,14 @@ export class PrimaryFallbackProvider implements QobuzProvider {
 
     const searches = new Map<string, Promise<void>>();
     for (const source of sources) if (source !== 'joox')
-      searches.set(source, run(source, source, () => this[source].search(query, quality, atmos)));
+      searches.set(source, run(source, source, () => this.searchCatalog(source, query, quality, atmos)));
     if (alsoSearch) {
       for (const source of ['kuwo', 'kugou'] as const)
-        searches.set(bare(source), run(bare(source), source, () => this[source].search(alsoSearch, quality, atmos)));
-      // A Worker request may hold six connections, so this one takes its turn.
-      searches.set(bare('netease'), searches.get('netease')!.then(() => settled ? undefined
-        : run(bare('netease'), 'netease', () => this.netease.search(alsoSearch, quality, atmos))));
+        searches.set(bare(source), run(bare(source), source, () => this.searchCatalog(source, alsoSearch, quality, atmos)));
+      // A Worker request may hold six connections, so this one takes its turn. It runs
+      // after an early answer too, because its rows are the reserve for the playback.
+      searches.set(bare('netease'), searches.get('netease')!.then(() =>
+        run(bare('netease'), 'netease', () => this.searchCatalog('netease', alsoSearch, quality, atmos))));
     }
     const main = Promise.all(searches.values());
     const joox = run('joox', 'joox', async () => {
@@ -190,6 +195,21 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     }
     if (sources.every(source => failures.has(source))) throw new Error('ALL_PROVIDERS_FAILED');
     return collected();
+  }
+
+  /** Rows of a search that worked before stand in for a catalog that refuses it now. */
+  private async searchCatalog(source: Exclude<Source, 'joox'>, query: string, quality: Quality, atmos: string): Promise<QobuzTrack[]> {
+    const key = 'rows:' + source + ':' + query.normalize('NFKC').toLowerCase();
+    try {
+      const rows = await this[source].search(query, quality, atmos);
+      if (rows.length) writeShared(key, rows, CATALOG_ROWS_TTL_MS, true);
+      return rows;
+    } catch (error) {
+      const known = await readShared<QobuzTrack[]>(key, true);
+      if (!known?.length) throw error;
+      console.log(JSON.stringify({ level: 'info', code: 'KNOWN_ROWS_USED', provider: source, message: error instanceof Error ? error.message : String(error) }));
+      return known;
+    }
   }
 
   /**
@@ -336,7 +356,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
       const failed = (candidate: Omit<TrackPayload, 'fallbacks'>) => Number(!!this.recentFailures.get(streamKey(candidate)));
       candidates.sort((a, b) => failed(a) - failed(b));
     }
-    let next = 0, running = 0, finished = false, askedLate = false;
+    let next = 0, running = 0, finished = false, askedLate = false, lateDone = false;
     let hedge: ReturnType<typeof setTimeout> | undefined;
     let deadline: ReturnType<typeof setTimeout> | undefined;
     let readyChecks: Array<ReturnType<typeof setTimeout>> = [];
@@ -352,10 +372,12 @@ export class PrimaryFallbackProvider implements QobuzProvider {
         resolve(result);
       };
       const runDry = () => {
-        if (!lossless || prepared || askedLate) return finish(null);
+        if (!lossless || prepared || lateDone) { if (!running) finish(null); return; }
+        if (askedLate) return;
         askedLate = true;
         this.findLateCopies(candidates[0]!).catch(() => []).then(copies => {
           if (finished) return;
+          lateDone = true;
           const tried = new Set(candidates.map(streamKey));
           candidates.push(...copies.filter(copy => !tried.has(streamKey(copy))));
           startNext();
@@ -364,7 +386,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
       const startNext = () => {
         clearTimeout(hedge);
         const candidate = candidates[next];
-        if (!candidate) { if (!running) runDry(); return; }
+        if (!candidate) return runDry();
         next++;
         running++;
         const began = Date.now();
@@ -384,6 +406,8 @@ export class PrimaryFallbackProvider implements QobuzProvider {
         if (lossless && running < MAX_COMPETING && following)
           hedge = setTimeout(startNext, prepared || this.resolving.has(streamKey(following)) ? 0
             : candidate.source === 'muzo' ? MUZO_HEAD_START_MS : HEDGE_DELAY_MS);
+        // Nothing else is known, and what runs may hang until the deadline.
+        else if (lossless && !prepared && !following && !askedLate) hedge = setTimeout(runDry, LATE_COPIES_DELAY_MS);
       };
       if (lossless && !prepared) {
         deadline = setTimeout(() => finish(null), PLAYBACK_DEADLINE_MS);

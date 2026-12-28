@@ -74,6 +74,15 @@ export class KugouProvider implements QobuzProvider {
 
     const startedAt = Date.now();
     const attempt = (name: string, resolve: (signal: AbortSignal) => Promise<unknown>): Attempt<QobuzStream> => async signal => {
+      try { return await open(name, resolve, signal); }
+      catch (error) {
+        // By name and error code only: never a URL or key.
+        const reason = error instanceof Error && /^[A-Za-z0-9_]{1,60}$/.test(error.message) ? error.message : (error instanceof Error ? error.name : 'UNKNOWN');
+        if (!signal.aborted) console.warn(JSON.stringify({ level: 'warn', code: 'KUGOU_RESOLVER_FAILED', resolver: name, reason }));
+        throw error;
+      }
+    };
+    const open = async (name: string, resolve: (signal: AbortSignal) => Promise<unknown>, signal: AbortSignal): Promise<QobuzStream> => {
       const audio = safeKugouUrl(await resolve(signal));
       if (!audio || /\.(mp3|m4a|aac|ogg|opus|kgm|mflac)(?:$|\?)/i.test(audio.pathname + audio.search))
         throw new Error(name + '_NO_FLAC_URL');
