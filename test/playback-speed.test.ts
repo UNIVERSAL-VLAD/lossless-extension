@@ -19,8 +19,9 @@ const sourceOf = (id: string) => JSON.parse(Buffer.from(id.slice(9), "base64url"
 async function play(plan: Record<string, { after: number; ok: boolean }>, quality: "LOSSLESS" | "LOW" = "LOSSLESS") {
   const provider = new PrimaryFallbackProvider(loadConfig({}));
   const calls: string[] = [];
+  (provider as any).netease = { search: async () => [] };
   for (const [source, { after, ok }] of Object.entries(plan))
-    (provider as any)[source] = { getStream: async () => { calls.push(source); await wait(after); return ok ? stream(source) : null; } };
+    (provider as any)[source] = { isResting: async () => false, getStream: async () => { calls.push(source); await wait(after); return ok ? stream(source) : null; } };
   const started = Date.now();
   const result = await provider.getStreamWithFallback(upstream(Object.keys(plan)), quality, "auto");
   return { source: result && sourceOf(result.upstreamId), calls, ms: Date.now() - started };

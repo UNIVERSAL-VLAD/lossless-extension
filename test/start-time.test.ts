@@ -79,7 +79,8 @@ test("a song Muzo has no FLAC for costs one lookup, on every instance", async ()
 test("a playback without any answer ends before Echo gives up on it", async t => {
   t.mock.timers.enable({ apis: ["setTimeout", "Date"] });
   const provider = new PrimaryFallbackProvider(loadConfig({}));
-  for (const source of ["kuwo", "kugou"]) (provider as any)[source] = { getStream: () => new Promise(() => undefined) };
+  for (const source of ["kuwo", "kugou"]) (provider as any)[source] = { isResting: async () => false, getStream: () => new Promise(() => undefined) };
+  (provider as any).netease = { search: async () => [] };
   const item = (source: string) => ({ source, id: source + ":1", title: "Halo", artist: "Beyoncé", duration: 200 });
   const id = "primary1_" + Buffer.from(JSON.stringify({ ...item("kuwo"), fallbacks: [item("kugou")] })).toString("base64url");
   let result: unknown = "waiting";
@@ -167,7 +168,7 @@ test("a catalog that answers after Echo got its result is still used when the ot
 test("one search resolves each copy once, however many catalogs answer", async () => {
   const provider = new PrimaryFallbackProvider(loadConfig({}));
   const calls: string[] = [];
-  for (const source of ["kuwo", "kugou", "joox"]) (provider as any)[source] = { getStream: async (id: string) => { calls.push(id); await wait(30); return null; } };
+  for (const source of ["kuwo", "kugou", "joox"]) (provider as any)[source] = { isResting: async () => false, getStream: async (id: string) => { calls.push(id); await wait(30); return null; } };
   const item = (source: string, n = 1) => ({ source, id: source + ":" + n, title: "Halo", artist: "Beyoncé", duration: 200 });
   const id = (first: object, ...fallbacks: object[]) => "primary1_" + Buffer.from(JSON.stringify({ ...first, fallbacks })).toString("base64url");
   const started = new Set<string>();
@@ -176,7 +177,7 @@ test("one search resolves each copy once, however many catalogs answer", async (
   provider.prepare(id(item("kuwo"), item("kugou"), item("joox")), started);
   for (const n of [2, 3, 4]) provider.prepare(id(item("kuwo", n)), started);
   await wait(100);
-  assert.deepEqual(calls, ["kuwo:1", "kugou:1", "joox:1", "kuwo:2"]);
+  assert.deepEqual(calls.sort(), ["joox:1", "kugou:1", "kuwo:1", "kuwo:2"]);
 });
 
 test("a timer that fires a millisecond early does not cost the next 1.5 seconds", async t => {
@@ -214,11 +215,57 @@ test("late copies are tried while the known ones hang", async () => {
   const provider = new PrimaryFallbackProvider(loadConfig({}));
   const item = (source: string, id = source + ":1") => ({ source, id, title: "Halo", artist: "Beyoncé", duration: 200 });
   const id = (first: object, ...fallbacks: object[]) => "primary1_" + Buffer.from(JSON.stringify({ ...first, fallbacks })).toString("base64url");
-  for (const source of ["kuwo", "kugou"]) (provider as any)[source] = { getStream: () => new Promise(resolve => setTimeout(resolve, 5000, null)) };
+  for (const source of ["kuwo", "kugou"]) (provider as any)[source] = { isResting: async () => false, getStream: () => new Promise(resolve => setTimeout(resolve, 5000, null)) };
   (provider as any).netease = { getStream: async () => ({ url: "https://cdn.example/n.flac", format: "flac", codec: "flac" }) };
   const early = id(item("kuwo"), item("kugou"));
   provider.expectMore(early, Promise.resolve([id(item("kuwo"), item("kugou"), item("netease", "5"))]));
   const began = Date.now();
   assert.equal((await provider.getStreamWithFallback(early, "LOSSLESS", "auto"))?.stream.url, "https://cdn.example/n.flac");
   assert.ok(Date.now() - began < 2600, String(Date.now() - began));
+});
+
+test("a song NetEase refused during the search is asked for again when nothing else plays", async () => {
+  let refuse = true;
+  await mocked(async url => {
+    if (url.hostname === "music.163.com") return Response.json(refuse ? { code: -462 } : { result: { songs: [
+      { id: 6, name: "Halo", artists: [{ name: "Someone Else" }], duration: 200000 },
+      { id: 5, name: "Halo", artists: [{ name: "Beyoncé" }], duration: 200000 }] } });
+    if (url.hostname === "api.qijieya.cn") return new Response(null, { status: 302, headers: { Location: `https://m1.music.126.net/${url.searchParams.get("id")}.flac` } });
+    if (url.hostname === "m1.music.126.net") return new Response(url.pathname === "/5.flac" ? new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0]) : "no", { status: 206 });
+    if (url.hostname === "data.kouzu.in") return new Response("", { status: 429 });
+    return onlyMuzoPlays(0).handler(url);
+  }, async visit => {
+    const { tracks } = await visit("/search?q=Halo%20Beyonce", "second-search");
+    await wait(700);
+    refuse = false;
+    assert.equal((await visit("/stream/" + tracks[0].id, "second-search-2")).format, "flac");
+  });
+});
+
+test("Kugou goes last once its resolvers deliver nothing, and still plays when it is the only one", async () => {
+  await mocked(async () => new Response("", { status: 404 }), async () => {
+    await runInRequest({ origin: "https://x.example", version: "one", execution: { waitUntil: () => undefined } }, async () => {
+      const provider = new PrimaryFallbackProvider(loadConfig({}));
+      const kugou = (provider as any).kugou;
+      const hash = (n: number) => `kugou:${String(n).repeat(32)}:${String(n).repeat(32)}:200::`;
+      for (const n of [1, 2, 3]) { assert.equal(await kugou.isResting(), false); assert.equal(await kugou.getStream(hash(n), "LOSSLESS", "auto"), null); }
+      assert.equal(await kugou.isResting(), true);
+      await wait(10);
+      const other = new PrimaryFallbackProvider(loadConfig({}));
+      assert.equal(await (other as any).kugou.isResting(), true, "other instances know it too");
+
+      const calls: string[] = [];
+      const flac = { url: "https://cdn.example/k.flac", format: "flac", codec: "flac" };
+      (provider as any).kuwo = { getStream: async () => { calls.push("kuwo"); return null; } };
+      (provider as any).netease = { search: async () => { calls.push("netease"); throw new Error("refused"); } };
+      kugou.getStream = async () => { calls.push("kugou"); return flac; };
+      const item = (source: string) => ({ source, id: source + ":1", title: "Halo", artist: "Beyoncé", duration: 200 });
+      const id = (first: object, ...fallbacks: object[]) => "primary1_" + Buffer.from(JSON.stringify({ ...first, fallbacks })).toString("base64url");
+      assert.equal((await provider.getStreamWithFallback(id(item("kugou"), item("kuwo")), "LOSSLESS", "auto"))?.stream.url, flac.url);
+      assert.deepEqual(calls, ["kuwo", "netease", "kugou"]);
+      kugou.report(true);
+      await wait(10);
+      assert.equal(await kugou.isResting(), false);
+    });
+  });
 });
