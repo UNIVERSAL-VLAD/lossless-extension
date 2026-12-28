@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import worker from "../src/worker.js";
 import { loadConfig } from "../src/config.js";
 import { runInRequest } from "../src/request-context.js";
+import { MuzoProvider } from "../src/providers/muzo.js";
 import { PrimaryFallbackProvider } from "../src/providers/primary-fallback.js";
 
 // Everything here runs against mocked catalogs. An unknown address answers 404.
@@ -108,6 +109,43 @@ test("a copy that another instance is still preparing plays as soon as it is rea
       const played = await instance(3000).getStreamWithFallback(id, "LOSSLESS", "auto");
       assert.equal(played?.stream.url, stream.url);
       assert.ok(Date.now() - began < 1200, String(Date.now() - began));
+    });
+  });
+});
+
+test("a Muzo outage rests on every instance and Muzo returns by itself", async t => {
+  const song = onlyMuzoPlays(0);
+  let asked = 0, down: "error" | "page" | undefined = "error";
+  await mocked(async url => {
+    if (url.hostname !== "data.kouzu.in") return song.handler(url);
+    asked++;
+    if (down === "error") return new Response("", { status: 503 });
+    if (down === "page") return new Response("<h1>We were attacked</h1>");
+    return song.handler(url);
+  }, async () => {
+    const context = { origin: "https://x.example", version: "test", execution: { waitUntil: () => undefined } };
+    const muzo = () => new MuzoProvider("key");
+    t.mock.timers.enable({ apis: ["Date"], now: Date.now() });
+    await runInRequest(context, async () => {
+      const search = (provider = muzo()) => provider.search("Halo Beyonce", "LOSSLESS", "auto");
+      await assert.rejects(search(), /HTTP_503/);
+      await wait(20);
+      await assert.rejects(search(), /HTTP_503/, "one failure may be a hiccup");
+      await wait(20);
+      await assert.rejects(search(), /MUZO_PAUSED/);
+      assert.equal(await muzo().getStream("muzo:abcdefghijk", "LOSSLESS", "auto"), null);
+      assert.equal(asked, 2, "nobody asks during the pause");
+      down = "page";
+      t.mock.timers.tick(121_000);
+      await assert.rejects(search(), /INVALID_RESPONSE/);
+      await wait(20);
+      t.mock.timers.tick(121_000);
+      await assert.rejects(search(), /MUZO_PAUSED/, "a further failure rests longer");
+      down = undefined;
+      t.mock.timers.tick(121_000);
+      const provider = muzo();
+      assert.equal((await search(provider)).length, 1);
+      assert.equal((await provider.getStream("muzo:abcdefghijk", "LOSSLESS", "auto"))?.format, "flac");
     });
   });
 });
