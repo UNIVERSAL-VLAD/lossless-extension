@@ -127,13 +127,15 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     let finish: (enough: boolean) => void = () => undefined;
     const enough = new Promise<boolean>(resolve => { finish = resolve; });
     let settled = false;
-    const evaluate = () => {
-      if (settled || !isEnough || (!hurry && elapsed() < BROWSER_PATIENCE_MS)) return;
+    // A timer may fire a millisecond early by the clock, so it states the time it stands for.
+    const evaluate = (due = 0) => {
+      const now = Math.max(due, elapsed());
+      if (settled || !isEnough || (!hurry && now < BROWSER_PATIENCE_MS)) return;
       const muzoPending = useMuzo && timings.muzo === undefined;
-      const muzoIsLate = muzoPending && elapsed() >= MUZO_PATIENCE_MS;
+      const muzoIsLate = muzoPending && now >= MUZO_PATIENCE_MS;
       if (muzoPending && !muzoIsLate && !hurry) return;
       const found = collected();
-      if (found.length && isEnough(found, muzoIsLate, elapsed())) { settled = true; finish(true); }
+      if (found.length && isEnough(found, muzoIsLate, now)) { settled = true; finish(true); }
     };
     const run = async (job: string, source: Source, search: () => Promise<QobuzTrack[]>) => {
       try { rows.set(job, (await search()).map(track => this.wrapTrack(track, source, []))); }
@@ -173,7 +175,7 @@ export class PrimaryFallbackProvider implements QobuzProvider {
     keepAlive(all);
 
     if (isEnough) for (const ms of [BROWSER_PATIENCE_MS, MUZO_PATIENCE_MS, FOUND_DEADLINE_MS, LIKELY_DEADLINE_MS])
-      until(ms).then(evaluate).catch(() => undefined);
+      until(ms).then(() => evaluate(ms)).catch(() => undefined);
     // JOOX matters only when nothing else has the song.
     const done = main.then(async () => {
       if (collected().length) await Promise.race([joox, new Promise(resolve => setTimeout(resolve, JOOX_GRACE_MS))]);

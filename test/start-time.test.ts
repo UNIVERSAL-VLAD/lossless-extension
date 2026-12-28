@@ -178,3 +178,19 @@ test("one search resolves each copy once, however many catalogs answer", async (
   await wait(100);
   assert.deepEqual(calls, ["kuwo:1", "kugou:1", "joox:1", "kuwo:2"]);
 });
+
+test("a timer that fires a millisecond early does not cost the next 1.5 seconds", async t => {
+  const now = Date.now;
+  await mocked(async url => {
+    if (url.pathname.endsWith("/ytm/search")) { await wait(3500); return Response.json({ sections: [] }); }
+    if (url.hostname === "mobiles.kugou.com") return Response.json({ status: 1, data: { info: [] } });
+    return onlyMuzoPlays(0).handler(url);
+  }, async visit => {
+    const began = now();
+    // The clock runs slightly behind the timers, as it does on some machines.
+    t.mock.method(Date, "now", () => Math.floor(began + (now() - began) * 0.99));
+    const { tracks } = await visit("/search?q=Halo%20Beyonce", "early-timer");
+    assert.equal(tracks[0].provider, "Kuwo");
+    assert.ok(now() - began < 3200, String(now() - began));
+  });
+});
