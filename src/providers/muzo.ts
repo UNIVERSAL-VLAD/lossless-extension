@@ -4,6 +4,9 @@ import type { QobuzProvider, QobuzStream, QobuzTrack, Quality } from '../types.j
 const ROOT = 'https://data.kouzu.in/api/v1';
 const QUOTA_PAUSE_MS = 10 * 60_000;
 const RESOLVED_TTL_MS = 6 * 60 * 60_000;
+// Muzo lists many songs it has no FLAC for. Asking again costs a credit and time.
+const MISSING_TTL_MS = 24 * 60 * 60_000;
+const BAD_LINK_TTL_MS = 60 * 60_000;
 const FLAC = [0x66, 0x4c, 0x61, 0x43];
 
 type Row = Record<string, unknown>;
@@ -12,6 +15,7 @@ type LosslessLookup = { format?: unknown; url?: unknown; urls?: unknown };
 export class MuzoProvider implements QobuzProvider {
   private readonly resolvedFlac = new Map<string, { url: string; expiresAt: number }>();
 
+  private readonly missingFlac = new Map<string, number>();
   private quotaPausedUntil = 0;
 
   constructor(private readonly apiKey?: string) {}
@@ -117,13 +121,19 @@ export class MuzoProvider implements QobuzProvider {
 
     // Another Worker instance may have paid for this lookup already. The link is
     // probed again, so an expired one costs a lookup and never a failed song.
-    const shared = renew ? undefined : await readShared<{ url: string; expiresAt: number }>('muzo-flac:' + id);
+    if (!renew && (this.missingFlac.get(id) ?? 0) > Date.now()) return null;
+    const [shared, missing] = renew ? [] : await Promise.all([
+      readShared<{ url: string; expiresAt: number }>('muzo-flac:' + id), readShared<{ expiresAt: number }>('muzo-missing:' + id)]);
     if (shared && shared.expiresAt > Date.now() && URL.canParse(shared.url) && isSafeCdnUrl(new URL(shared.url)) &&
         await this.probeFlac(new URL(shared.url)).catch(() => false)) {
       this.resolvedFlac.set(id, shared);
       return shared.url;
     }
 
+    if (missing && missing.expiresAt > Date.now()) {
+      this.missingFlac.set(id, missing.expiresAt);
+      return null;
+    }
     if (this.quotaPausedUntil > Date.now()) return this.unavailable(id, 'quota paused');
     const startedAt = Date.now();
     const endpoint = new URL(ROOT + '/stream/lossless');
@@ -135,12 +145,12 @@ export class MuzoProvider implements QobuzProvider {
     if (!response.ok) {
       if (response.status === 429) this.quotaPausedUntil = Date.now() + QUOTA_PAUSE_MS;
       await response.body?.cancel();
-      return this.unavailable(id, 'HTTP ' + response.status);
+      return this.unavailable(id, 'HTTP ' + response.status, response.status === 404 ? MISSING_TTL_MS : 0);
     }
 
     const body = await response.json() as LosslessLookup;
     const lookupMs = Date.now() - startedAt;
-    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format));
+    if (typeof body.format !== 'string' || body.format.toLowerCase() !== 'flac') return this.unavailable(id, 'format ' + String(body.format), MISSING_TTL_MS);
     const candidates = [
       ...(Array.isArray(body.urls) ? body.urls : []),
       body.url,
@@ -161,11 +171,16 @@ export class MuzoProvider implements QobuzProvider {
         return value;
       }
     }
-    return this.unavailable(id, 'no link returned FLAC data');
+    return this.unavailable(id, 'no link returned FLAC data', BAD_LINK_TTL_MS);
   }
 
   /** Muzo lists songs it has no FLAC for, so record why one could not be played. */
-  private unavailable(id: string, reason: string): null {
+  private unavailable(id: string, reason: string, rememberMs = 0): null {
+    if (rememberMs) {
+      if (this.missingFlac.size >= 1000) this.missingFlac.clear();
+      this.missingFlac.set(id, Date.now() + rememberMs);
+      writeShared('muzo-missing:' + id, { expiresAt: Date.now() + rememberMs }, rememberMs);
+    }
     console.warn(JSON.stringify({ level: 'warn', code: 'MUZO_FLAC_UNAVAILABLE', id, reason }));
     return null;
   }

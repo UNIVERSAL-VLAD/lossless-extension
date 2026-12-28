@@ -875,6 +875,8 @@ test("root Echo playback keeps the exact NetEase fallback selected by /stream", 
 });
 
 test("root JOOX result keeps its browser-selected track and exact stream through /audio", async () => {
+  // Its own server, because a copy resolved by an earlier test would play at once.
+  const env = { MUZO_API_KEY: "joox-row" };
   const originalFetch = globalThis.fetch;
   const primaryId = "primary1_" + Buffer.from(JSON.stringify({
     source: "joox", id: "joox:joox-aria-math", title: "Aria Math", artist: "C418", duration: 311,
@@ -907,7 +909,7 @@ test("root JOOX result keeps its browser-selected track and exact stream through
 
   try {
     const streamResponse = await worker.fetch(
-      new Request("https://addon.example/stream/" + encodeURIComponent(id) + "?quality=lossless"), {},
+      new Request("https://addon.example/stream/" + encodeURIComponent(id) + "?quality=lossless"), env,
     );
     assert.equal(streamResponse.status, 200);
     const rendition = await streamResponse.json() as { url: string; format: string };
@@ -920,7 +922,7 @@ test("root JOOX result keeps its browser-selected track and exact stream through
 
     const callsAfterStream = { jooxResolveCalls, neteaseResolveCalls };
     const audio = await worker.fetch(
-      new Request(rendition.url, { headers: { Range: "bytes=0-7" } }), {},
+      new Request(rendition.url, { headers: { Range: "bytes=0-7" } }), env,
     );
     assert.equal(audio.status, 206);
     assert.equal(audio.headers.get("Content-Type"), "audio/flac");

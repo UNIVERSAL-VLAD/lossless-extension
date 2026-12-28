@@ -42,16 +42,20 @@ test("a slow selected source still wins when it answers first", async () => {
 });
 
 test("Muzo plays whenever it has the recording, even if Echo chose another copy", async () => {
-  const result = await play({ kuwo: { after: 0, ok: true }, muzo: { after: 100, ok: true } });
+  const result = await play({ kuwo: { after: 0, ok: true }, muzo: { after: 20, ok: true } });
   assert.deepEqual([result.source, result.calls], ["muzo", ["muzo"]]);
 });
 
-test("a ready copy waits for Muzo, and steps in at once when Muzo fails", async () => {
-  const preferred = await play({ muzo: { after: 1500, ok: true }, kuwo: { after: 0, ok: true } });
-  assert.deepEqual([preferred.source, preferred.calls], ["muzo", ["muzo", "kuwo"]]);
-  const failed = await play({ muzo: { after: 1000, ok: false }, kuwo: { after: 0, ok: true } });
-  assert.equal(failed.source, "kuwo");
-  assert.ok(failed.ms < 1500, String(failed.ms));
+test("the first verified copy plays, without waiting for a slower Muzo", async () => {
+  const faster = await play({ muzo: { after: 1500, ok: true }, kuwo: { after: 0, ok: true } });
+  assert.deepEqual([faster.source, faster.calls], ["kuwo", ["muzo", "kuwo"]]);
+  assert.ok(faster.ms < 700, String(faster.ms));
+});
+
+test("one hanging source does not keep the others waiting", async () => {
+  const result = await play({ kuwo: { after: 5000, ok: false }, kugou: { after: 5000, ok: false }, joox: { after: 50, ok: true } });
+  assert.equal(result.source, "joox");
+  assert.ok(result.ms < 1700, String(result.ms));
 });
 
 test("low quality requests keep strict source order, and total failure ends", async () => {
@@ -186,17 +190,16 @@ function songEverywhere(title: string, artist: string, muzoSearchMs = 0) {
 }
 const request = (path: string, agent = "okhttp/5.5.1") => new Request(new URL(path, "https://x.example"), { headers: { "User-Agent": agent } });
 
-test("Echo's search prepares a reserve without a Muzo credit, which plays when Muzo has no FLAC", async () => {
+test("Echo's search prepares a copy that plays without any Muzo lookup", async () => {
   const song = songEverywhere("Halo", "Beyoncé");
   const env = { MUZO_API_KEY: "prepared" };
   await withFetch(song.handler, async () => {
     const { tracks } = await (await worker.fetch(request("/search?q=Halo%20Beyonce"), env)).json() as { tracks: any[] };
-    assert.equal(tracks[0].provider, "Muzo");
     await wait(50);
     assert.deepEqual(song.counts, { muzoSearch: 1, muzoLookup: 0, kuwoResolve: 1 });
     const played = await (await worker.fetch(request("/stream/" + tracks[0].id), env)).json() as any;
     assert.equal(played.format, "flac");
-    assert.deepEqual(song.counts, { muzoSearch: 1, muzoLookup: 1, kuwoResolve: 1 });
+    assert.deepEqual(song.counts, { muzoSearch: 1, muzoLookup: 0, kuwoResolve: 1 });
     song.killKuwo("/1.flac");
     const audio = await worker.fetch(request(played.url), env);
     assert.equal(audio.status, 206);
@@ -213,10 +216,10 @@ test("a browser search prepares nothing", async () => {
   });
 });
 
-test("a certain match waits a while for Muzo, but not for a stuck Muzo search", async () => {
+test("a browser search waits a while for Muzo, but Echo gets a confirmed song at once", async () => {
   const quick = songEverywhere("Halo", "Beyoncé", 1800);
   await withFetch(quick.handler, async () => {
-    const { tracks } = await (await worker.fetch(request("/search?q=Halo%20Beyonce"), { MUZO_API_KEY: "patience-1" })).json() as { tracks: any[] };
+    const { tracks } = await (await worker.fetch(request("/search?q=Halo%20Beyonce", "Mozilla/5.0"), { MUZO_API_KEY: "patience-1" })).json() as { tracks: any[] };
     assert.equal(tracks[0].provider, "Muzo");
   });
   const song = songEverywhere("Halo", "Beyoncé", 3800);
@@ -225,15 +228,15 @@ test("a certain match waits a while for Muzo, but not for a stuck Muzo search", 
     const search = async () => ((await (await worker.fetch(request("/search?q=Halo%20Beyonce"), env)).json()) as any).tracks.map((track: any) => track.provider);
     const started = Date.now();
     assert.deepEqual(await search(), ["Kuwo", "Kugou"]);
-    assert.ok(Date.now() - started < 3400);
+    assert.ok(Date.now() - started < 600);
     await wait(4000 - (Date.now() - started));
     assert.deepEqual(await search(), ["Muzo", "Kuwo", "Kugou"]);
     assert.equal(song.counts.muzoSearch, 1);
   });
 });
 
-test("native-script and uncertain queries still wait for every catalog", async () => {
-  for (const [query, title, artist] of [["寂句 読谷あかね", "寂句", "読谷あかね"], ["Halo Someone", "Halo", "Beyoncé"]]) {
+test("queries that nothing confirms still wait for every catalog", async () => {
+  for (const [query, title, artist] of [["寂句 Someone", "寂句", "読谷あかね"], ["Halo Someone", "Halo", "Beyoncé"]]) {
     const song = songEverywhere(title!, artist!, 1500);
     await withFetch(song.handler, async () => {
       const { tracks } = await (await worker.fetch(request("/search?q=" + encodeURIComponent(query!)), { MUZO_API_KEY: "wait " + query })).json() as { tracks: any[] };
