@@ -4,6 +4,13 @@ import { UpstreamError } from './http.js';
 
 type RecordValue = Record<string, unknown>;
 
+const RETRY_DELAY_MS = 300;
+
+/** A search without matches has a result that lists no songs. A refusal has no result at all. */
+function isAnswer(body: unknown): boolean {
+  return isRecord(body) && isRecord(body.result);
+}
+
 /** Official NetEase catalog search with Meting-compatible stream URL resolution. */
 export class NeteaseProvider implements QobuzProvider {
   constructor(private readonly config: Config) {}
@@ -11,10 +18,18 @@ export class NeteaseProvider implements QobuzProvider {
   async search(query: string, _quality: Quality, _atmos: string): Promise<QobuzTrack[]> {
     // Use NetEase's own search API. The Meting-compatible endpoint is retained
     // only for stream URL resolution; its search adapter has inconsistent catalog coverage.
-    const body = await this.searchOfficial(query);
+    let body = await this.searchOfficial(query);
+    if (!isAnswer(body)) {
+      // NetEase refuses some requests at random and answers the next one.
+      await new Promise(resolve => setTimeout(resolve, RETRY_DELAY_MS));
+      body = await this.searchOfficial(query);
+    }
     const result = isRecord(body) && isRecord(body.result) ? body.result : undefined;
-    if (!result || !Array.isArray(result.songs))
-      throw new UpstreamError(502, 'NetEase official search returned an invalid response');
+    if (!result || !Array.isArray(result.songs)) {
+      if (isAnswer(body)) return [];
+      const code = isRecord(body) ? String(body.code).slice(0, 10) : typeof body;
+      throw new UpstreamError(502, 'NetEase official search returned an invalid response, code ' + code);
+    }
 
     const seen = new Set<string>();
     return result.songs.filter(isRecord).flatMap((row): QobuzTrack[] => {

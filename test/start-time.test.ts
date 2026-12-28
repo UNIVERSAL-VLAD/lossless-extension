@@ -149,3 +149,32 @@ test("a Muzo outage rests on every instance and Muzo returns by itself", async t
     });
   });
 });
+
+test("a catalog that answers after Echo got its result is still used when the others fail", async () => {
+  await mocked(async url => {
+    if (url.hostname === "music.163.com") { await wait(600); return Response.json({ result: { songs: [{ id: 5, name: "Halo", artists: [{ name: "Beyoncé" }], duration: 200000 }] } }); }
+    if (url.hostname === "api.qijieya.cn") return new Response(null, { status: 302, headers: { Location: "https://m1.music.126.net/a.flac" } });
+    if (url.hostname === "m1.music.126.net") return new Response(new Uint8Array([0x66, 0x4c, 0x61, 0x43, 0, 0]), { status: 206 });
+    if (url.hostname === "data.kouzu.in") return new Response("", { status: 429 });
+    return onlyMuzoPlays(0).handler(url);
+  }, async visit => {
+    const { tracks } = await visit("/search?q=Halo%20Beyonce", "late-netease");
+    assert.ok(tracks.every((track: any) => track.provider !== "NetEase"));
+    assert.equal((await visit("/stream/" + tracks[0].id, "late-netease-2")).format, "flac");
+  });
+});
+
+test("one search resolves each copy once, however many catalogs answer", async () => {
+  const provider = new PrimaryFallbackProvider(loadConfig({}));
+  const calls: string[] = [];
+  for (const source of ["kuwo", "kugou", "joox"]) (provider as any)[source] = { getStream: async (id: string) => { calls.push(id); await wait(30); return null; } };
+  const item = (source: string, n = 1) => ({ source, id: source + ":" + n, title: "Halo", artist: "Beyoncé", duration: 200 });
+  const id = (first: object, ...fallbacks: object[]) => "primary1_" + Buffer.from(JSON.stringify({ ...first, fallbacks })).toString("base64url");
+  const started = new Set<string>();
+  provider.prepare(id(item("kuwo")), started);
+  provider.prepare(id(item("kuwo"), item("kugou")), started);
+  provider.prepare(id(item("kuwo"), item("kugou"), item("joox")), started);
+  for (const n of [2, 3, 4]) provider.prepare(id(item("kuwo", n)), started);
+  await wait(100);
+  assert.deepEqual(calls, ["kuwo:1", "kugou:1", "joox:1", "kuwo:2"]);
+});

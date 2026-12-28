@@ -331,7 +331,23 @@ test("a kanji-only artist needs Muzo's length and two agreeing catalogs", async 
   assert.deepEqual(named(await searchRows(query, { muzo, kugou }), "Kugou"), original);
   assert.deepEqual(named(await searchRows(query, { muzo, kugou, kuwo: kuwo("翻唱者") }), "Kugou"), original);
   assert.deepEqual(named(await searchRows(query, { muzo, kugou, kuwo: kuwo("吉田夜世", 240) }), "Kugou"), original);
-  assert.deepEqual(named(await searchRows(query, { kugou, kuwo: kuwo("吉田夜世") }), "Kugou"), original);
+});
+
+test("without Muzo, a translated title and a kanji-only artist still give Echo a match", async () => {
+  // Out of quota on 2026-12-28, so Echo refused every row and played Opus.
+  for (const [query, title, artist] of [
+    ["ネハン - Nehan Yunosuke", "ネハン - Nehan", "Yunosuke"],
+    ["ネハン - Nehan (feat. Kasane Teto) Yunosuke, Kasane Teto", "ネハン - Nehan", "Yunosuke"],
+    // The border between title and artist is unknown, so both hold the word between them.
+    ["ネハン - Nehan Yamada Yunosuke", "ネハン - Nehan Yamada", "Yamada Yunosuke"],
+  ] as const) {
+    const kuwo = [kuwoRow("ネハン", "雄之助"), { ...kuwoRow("ネハン", "別の人"), MUSICRID: "MUSIC_2" }];
+    const tracks = await searchRows(query, { kuwo, kugou: [kugouRow("ネハン", "雄之助")] });
+    assert.deepEqual([tracks[0].title, tracks[0].artist], [title, artist], query);
+    assert.deepEqual(named(tracks, "Kuwo").filter(row => row[1] === "別の人").length, 1, "another artist keeps their name");
+    const alone = await searchRows(query, { kuwo });
+    assert.ok(alone.every(track => track.artist !== artist), "one catalog is not enough");
+  }
 });
 
 test("a romanized Muzo result without FLAC plays the same recording from Kugou", async () => {

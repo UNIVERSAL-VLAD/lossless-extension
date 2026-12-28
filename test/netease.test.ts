@@ -172,3 +172,16 @@ test("root never falls back to the removed Monochrome provider or to an MP3", as
     assert.ok(!calls.some(url => /monochrome|arcod/i.test(url)));
   } finally { globalThis.fetch = originalFetch; }
 });
+
+test("NetEase search asks again after a refusal, but not when nothing matches", async () => {
+  const original = globalThis.fetch;
+  const answers: unknown[] = [{ code: 405 }, { code: 200, result: { songs: [{ id: 5, name: "Halo" }] } }, { code: 200, result: { songCount: 0 } }];
+  let asked = 0;
+  globalThis.fetch = (async () => Response.json(answers[asked++])) as typeof fetch;
+  try {
+    const provider = new NeteaseProvider(loadConfig({}));
+    assert.equal((await provider.search("Halo", "LOSSLESS", "auto")).length, 1);
+    assert.deepEqual(await provider.search("Nothing", "LOSSLESS", "auto"), []);
+    assert.equal(asked, 3);
+  } finally { globalThis.fetch = original; }
+});

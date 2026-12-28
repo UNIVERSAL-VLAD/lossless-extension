@@ -177,10 +177,11 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
       const key = query + "\\u0000" + quality + "\\u0000" + atmos;
       // Echo asks for the stream right after a search, often after a pause of
       // seconds. Browser searches usually play nothing, so they prepare nothing.
+      const preparedCopies = new Set<string>();
       const prepare = (id: string | undefined) => {
         const upstreamId = id && upstreamIdFromPublicId(id);
         if (upstreamId && provider instanceof PrimaryFallbackProvider && quality === "LOSSLESS" &&
-            /okhttp/i.test(request.headers.get("User-Agent") ?? "")) provider.prepare(upstreamId);
+            /okhttp/i.test(request.headers.get("User-Agent") ?? "")) provider.prepare(upstreamId, preparedCopies);
       };
       const cached = searchCache.get(key);
       if (cached) prepare(cached[0]?.id);
@@ -275,7 +276,7 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
         // The rest of a partial list is remembered once every catalog is done.
         if (!partial) remember(tracks);
         else if (provider instanceof PrimaryFallbackProvider)
-          provider.expectMuzo(upstreamIdFromPublicId(tracks[0]?.id ?? "") ?? "", rest.then(all => all.map(track => upstreamIdFromPublicId(track.id) ?? "")));
+          provider.expectMore(upstreamIdFromPublicId(tracks[0]?.id ?? "") ?? "", rest.then(all => all.map(track => upstreamIdFromPublicId(track.id) ?? "")));
         // What Echo waited for. SEARCH_TIMING also covers the catalogs that finish later.
         if (provider instanceof PrimaryFallbackProvider)
           console.log(JSON.stringify({ level: "info", code: "SEARCH_REPLY", ms: Date.now() - startedAt, early: partial, first: tracks[0]?.provider ?? null }));

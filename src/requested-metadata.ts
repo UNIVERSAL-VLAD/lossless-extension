@@ -75,6 +75,31 @@ function exactRequest(text: string, tracks: QobuzTrack[]): (Request & { track: Q
   return undefined;
 }
 
+type NativeRequest = Request & { native: string };
+
+/** "<native title> <Latin artist>" */
+function plainRequest(text: string): NativeRequest | undefined {
+  const tail = LATIN_TAIL.exec(text);
+  if (!tail) return undefined;
+  const title = text.slice(0, tail.index).trim();
+  const artist = tidyArtist(tail[1]!);
+  return NATIVE.test(title) && !/[A-Za-z]|[-–—|]$/u.test(title) && artist ? { title, artist, native: title } : undefined;
+}
+
+/**
+ * "<native title> - <Latin title> <Latin artist>". Only Muzo knows where the
+ * Latin title ends. Without its rows, every word that can belong to either is
+ * given to both, because Echo accepts extra words but not missing ones.
+ */
+function translatedRequest(text: string, tracks: QobuzTrack[]): NativeRequest | undefined {
+  if (tracks.some(track => sourceOf(track) === "muzo")) return undefined;
+  const plain = text.replace(/\s*[(\[](?:feat|ft|with|cu)[.\s][^)\]]*[)\]]/giu, "");
+  const parts = /^([^A-Za-z]+?)\s+[-–—|]\s+([A-Za-z][A-Za-z0-9.'’ -]*)(?:,.*)?$/u.exec(plain);
+  const words = parts?.[2]!.trim().split(/\s+/u) ?? [];
+  if (!parts || !NATIVE.test(parts[1]!) || words.length < 2) return undefined;
+  return { native: parts[1]!, title: `${parts[1]} - ${words.slice(0, -1).join(" ")}`, artist: words.slice(1).join(" ") };
+}
+
 const LATIN_TAIL = /\s+([A-Za-z][A-Za-z.'’ -]*[A-Za-z.])$/u;
 
 /**
@@ -84,13 +109,10 @@ const LATIN_TAIL = /\s+([A-Za-z][A-Za-z.'’ -]*[A-Za-z.])$/u;
  * is listed by two catalogs too. A cover by one artist alone never qualifies.
  */
 function kanjiArtistAgreement(text: string, tracks: QobuzTrack[]): (Request & { titleKey: string; artistKey: string }) | undefined {
-  const tail = LATIN_TAIL.exec(text);
-  if (!tail) return undefined;
-  const title = text.slice(0, tail.index).trim();
-  const artist = tidyArtist(tail[1]!);
-  // "<title> - <Latin title> <artist>" is another shape, handled elsewhere.
-  if (!NATIVE.test(title) || /[A-Za-z]|[-–—|]$/u.test(title) || !artist) return undefined;
-  const titleKey = normalizeTrackText(coreTitle(title));
+  const request = translatedRequest(text, tracks) ?? plainRequest(text);
+  if (!request) return undefined;
+  const { title, artist, native } = request;
+  const titleKey = normalizeTrackText(coreTitle(native));
   const sources = new Map<string, Set<string>>();
   for (const track of tracks) {
     if (normalizeTrackText(coreTitle(track.title)) !== titleKey) continue;
