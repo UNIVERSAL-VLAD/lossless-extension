@@ -269,3 +269,19 @@ test("Kugou goes last once its resolvers deliver nothing, and still plays when i
     });
   });
 });
+
+test("a list without Muzo is kept for an hour only when it has the requested song", async () => {
+  await mocked(async url => url.hostname === "data.kouzu.in" ? new Response("", { status: 503 }) : onlyMuzoPlays(0).handler(url), async visit => {
+    const kept: string[] = [];
+    const store = (globalThis as any).caches.default, put = store.put;
+    store.put = async (key: string, value: Response) => {
+      const [first] = [(await value.clone().json())].flat();
+      if (first?.provider) kept.push(value.headers.get("Cache-Control")!);
+      return put(key, value);
+    };
+    await visit("/search?q=Halo%20Beyonce", "kept");
+    await visit("/search?q=Halo", "kept");
+    await wait(50);
+    assert.deepEqual(kept, ["public, max-age=3600", "public, max-age=300"]);
+  });
+});
