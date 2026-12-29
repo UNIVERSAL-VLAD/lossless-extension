@@ -214,14 +214,19 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           published = { rows: known, tracks };
           return tracks;
         };
+        // Echo accepts a result whose title and artist are the ones it asked for.
+        const isAnswer = (track?: PublicTrack) =>
+          !!track && normalizeTrackText(track.title + (track.artist ?? "")) === normalizeTrackText(query);
         const remember = (tracks: PublicTrack[]) => {
           if (!tracks.length) return;
           searchCache.set(key, tracks);
           // Catalog IDs stay valid, unlike stream links. A list without Muzo or without
-          // any alternative may come from an outage, so it is retried sooner.
+          // any alternative may come from an outage, so it is retried sooner, and much
+          // sooner when the song itself may be what is missing.
           const providers = new Set(tracks.map(track => track.provider));
           writeShared(sharedKey, tracks, !(provider instanceof PrimaryFallbackProvider) || providers.size < 2 ? config.cacheTtlMs
-            : providers.has("Muzo") ? SHARED_SEARCH_TTL_MS : SHARED_SEARCH_WITHOUT_MUZO_TTL_MS);
+            : providers.has("Muzo") ? SHARED_SEARCH_TTL_MS
+            : isAnswer(tracks[0]) || hasCompleteMatch(query, tracks) ? SHARED_SEARCH_WITHOUT_MUZO_TTL_MS : config.cacheTtlMs);
         };
         let partial = false;
         let tellRest: (tracks: PublicTrack[]) => void = () => undefined;
@@ -242,11 +247,9 @@ function createRoutes(config: ReturnType<typeof loadConfig>): Route[] {
           if (!(provider instanceof PrimaryFallbackProvider) || !hasStrongSearchMatch(query, rows)) return false;
           if (elapsedMs >= LIKELY_DEADLINE_MS) return true;
           const top = publish(rows)[0];
-          // Echo accepts a result whose title and artist are the ones it asked for.
-          const isAnswer = !!top && normalizeTrackText(top.title + (top.artist ?? "")) === normalizeTrackText(query);
-          if (muzoIsLate || elapsedMs >= FOUND_DEADLINE_MS) return isAnswer || hasLikelyMatch(query, rows);
+          if (muzoIsLate || elapsedMs >= FOUND_DEADLINE_MS) return isAnswer(top) || hasLikelyMatch(query, rows);
           // Another catalog must have the song too, in case the first has no FLAC.
-          return (isAnswer || hasCompleteMatch(query, rows)) && provider.hasFallback(upstreamIdFromPublicId(top?.id ?? "") ?? "");
+          return (isAnswer(top) || hasCompleteMatch(query, rows)) && provider.hasFallback(upstreamIdFromPublicId(top?.id ?? "") ?? "");
         };
         for (const [round, variant] of variants.entries()) {
           try {
